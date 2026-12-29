@@ -456,8 +456,8 @@ body.detail-open .dish-detail-overlay {
     rgba(7, 19, 12, 0.08) 76%,
     rgba(7, 19, 12, 0.0) 100%
   );
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   mask-image: linear-gradient(to left, #000 0%, #000 44%, transparent 78%);
   -webkit-mask-image: linear-gradient(to left, #000 0%, #000 44%, transparent 78%);
 }
@@ -794,12 +794,12 @@ body.is-mobile .detail-add-btn {
 }
 
 .cart-row-thumb {
-  width: 52px;
-  height: 52px;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
-  object-fit: cover;
-  background: #edf2ee;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12);
+  object-fit: contain;
+  background: transparent;
+  filter: drop-shadow(0 4px 8px rgba(10, 24, 15, 0.18));
   flex-shrink: 0;
 }
 

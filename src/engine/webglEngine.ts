@@ -1,15 +1,18 @@
 /**
  * ============================================================================
- *  PURE WEBGL 1.0 OVERHEAD "SUFRA" ENGINE (TypeScript)
- *  - Custom GLSL procedural green-and-white woven checkered tablecloth shader
- *  - Custom GLSL textured quad shader for flatbread, shadows & dish plates
- *  - 3D perspective camera with damped spring physics (zoom, pan, tilt, lift)
- *  - Exact world-to-screen projection for pixel-locked HTML dish labels
+ *  PURE WEBGL 1.0 PHOTOREALISTIC OVERHEAD "SUFRA" ENGINE
+ *  - Hybrid photographic + procedural woven checkered tablecloth shader
+ *    (real cotton cloth texture with GL_REPEAT, subtle organic folds, warm
+ *    overhead lamp lighting, soft vignette, and focus spotlight)
+ *  - Multi-layer contact occlusion + soft ambient drop shadows under bread & plates
+ *  - Dynamic ceramic/stainless-steel specular rim highlight on hover & zoom
+ *  - Soft 5-tap depth-of-field blur on unfocused background plates in Detail View
+ *  - 3D perspective camera with smooth damped spring physics
  * ============================================================================
  */
 
 import type { DishSlot, ThemeColors } from '../data/menuConfig';
-import { createFlatbreadCanvas, createShadowCanvas } from './textures';
+import { createContactShadowCanvas, createFlatbreadCanvas, createShadowCanvas } from './textures';
 
 export interface PlateInputDef {
   id: string;
@@ -63,6 +66,7 @@ export interface ProjectedPlate {
   opacity: number;
   hover: SpringState;
   dim: number;
+  blur: number;
   visibleInLayout: boolean;
   screenX: number;
   screenY: number;
@@ -183,6 +187,8 @@ const CLOTH_FRAG = `
   precision highp float;
   varying vec2 vWorldPos;
 
+  uniform sampler2D uClothTex;
+  uniform float uClothTexMix;
   uniform vec3 uColorDark;
   uniform vec3 uColorMid;
   uniform vec3 uColorWhite;
@@ -199,25 +205,18 @@ const CLOTH_FRAG = `
     return a * b;
   }
 
+  // Organic multi-directional tablecloth folds & creases
   float foldHeight(vec2 p) {
-    float f1 = sin(p.x * 2.1 + p.y * 1.15 + 0.4) * 0.48;
-    float f2 = sin(p.x * -1.35 + p.y * 2.55 - 0.9) * 0.34;
-    float f3 = sin(p.x * 4.4 - p.y * 3.1 + 1.7) * 0.18;
-    return (f1 + f2 + f3) * 0.022;
+    float f1 = sin(p.x * 2.0 + p.y * 1.1 + 0.4) * 0.46;
+    float f2 = sin(p.x * -1.4 + p.y * 2.45 - 0.9) * 0.34;
+    float f3 = sin(p.x * 4.2 - p.y * 3.0 + 1.7) * 0.16;
+    float f4 = sin(p.x * 0.85 - p.y * 0.65 + 2.4) * 0.24;
+    return (f1 + f2 + f3 + f4) * 0.021;
   }
 
-  void main() {
-    vec2 p = vWorldPos;
-    float h = foldHeight(p);
-    float eps = 0.025;
-    float hx = foldHeight(p + vec2(eps, 0.0)) - h;
-    float hy = foldHeight(p + vec2(0.0, eps)) - h;
-    vec3 normal = normalize(vec3(-hx * 16.0, -hy * 16.0, 1.0));
-
-    vec2 uv = (p + vec2(hx, hy) * 1.8) * uTileScale;
-
-    float sx = smoothStripe(uv.x, 0.026);
-    float sy = smoothStripe(uv.y, 0.026);
+  vec3 proceduralGingham(vec2 uv) {
+    float sx = smoothStripe(uv.x, 0.024);
+    float sy = smoothStripe(uv.y, 0.024);
 
     float thinX = smoothstep(0.71, 0.735, fract(uv.x)) * (1.0 - smoothstep(0.765, 0.79, fract(uv.x)));
     float thinY = smoothstep(0.71, 0.735, fract(uv.y)) * (1.0 - smoothstep(0.765, 0.79, fract(uv.y)));
@@ -226,30 +225,63 @@ const CLOTH_FRAG = `
     col = mix(col, mix(uColorMid, uColorDark, sx), sy);
 
     float accentLine = clamp((thinX + thinY) * 0.5, 0.0, 1.0);
-    col = mix(col, uColorDark * 0.88, accentLine * 0.24);
+    col = mix(col, uColorDark * 0.86, accentLine * 0.24);
 
-    float threadX = sin(uv.x * 94.2477) * 0.5 + 0.5;
-    float threadY = sin(uv.y * 94.2477) * 0.5 + 0.5;
-    float twill = sin((uv.x + uv.y) * 125.6637) * 0.5 + 0.5;
+    float threadX = sin(uv.x * 98.0) * 0.5 + 0.5;
+    float threadY = sin(uv.y * 98.0) * 0.5 + 0.5;
+    float twill = sin((uv.x + uv.y) * 130.0) * 0.5 + 0.5;
     float weave = mix(threadX, threadY, 0.5) * 0.55 + twill * 0.45;
-    col *= (0.955 + weave * 0.075);
+    return col * (0.95 + weave * 0.08);
+  }
 
-    vec3 lightDir = normalize(vec3(-0.32, 0.36, 0.88));
+  void main() {
+    vec2 p = vWorldPos;
+    float h = foldHeight(p);
+    float eps = 0.026;
+    float hx = foldHeight(p + vec2(eps, 0.0)) - h;
+    float hy = foldHeight(p + vec2(0.0, eps)) - h;
+    vec3 normal = normalize(vec3(-hx * 17.5, -hy * 17.5, 1.0));
+
+    vec2 distorted = p + vec2(hx, hy) * 1.9;
+    vec3 procCol = proceduralGingham(distorted * uTileScale);
+
+    vec3 col = procCol;
+    if (uClothTexMix > 0.001) {
+      vec2 photoUv = distorted * (uTileScale * 0.24);
+      // Slight radial softening on background cloth when Dish Detail depth-of-field is active
+      vec3 photoCol = texture2D(uClothTex, photoUv).rgb;
+      if (uDimAmount > 0.05) {
+        float b = 0.0045 * uDimAmount;
+        photoCol = (
+          photoCol * 0.36 +
+          texture2D(uClothTex, photoUv + vec2(b, 0.0)).rgb * 0.16 +
+          texture2D(uClothTex, photoUv - vec2(b, 0.0)).rgb * 0.16 +
+          texture2D(uClothTex, photoUv + vec2(0.0, b)).rgb * 0.16 +
+          texture2D(uClothTex, photoUv - vec2(0.0, b)).rgb * 0.16
+        );
+      }
+      col = mix(procCol, photoCol, uClothTexMix);
+    }
+
+    // Warm overhead dining lamp directional shading across fabric folds
+    vec3 lightDir = normalize(vec3(-0.34, 0.38, 0.86));
     float ndl = clamp(dot(normal, lightDir), 0.0, 1.0);
-    col *= (0.88 + ndl * 0.17);
+    col *= (0.86 + ndl * 0.19);
 
+    // Subtle soft dining lamp falloff + warm center radiance + edge vignette
     vec2 relCam = p - uCamCenter;
-    float distFromCenter = length(relCam * vec2(0.55, 0.85));
-    float vignette = 1.0 - smoothstep(0.45, 1.85, distFromCenter) * 0.34;
+    float distFromCenter = length(relCam * vec2(0.56, 0.84));
+    float vignette = 1.0 - smoothstep(0.42, 1.88, distFromCenter) * 0.38;
     col *= vignette;
 
-    float warmGlow = exp(-distFromCenter * distFromCenter * 1.1) * 0.045;
-    col += vec3(1.0, 0.96, 0.84) * warmGlow;
+    float warmGlow = exp(-distFromCenter * distFromCenter * 1.05) * 0.05;
+    col += vec3(1.0, 0.95, 0.82) * warmGlow;
 
+    // Focus spotlight & atmospheric darkening in Dish Detail mode
     if (uDimAmount > 0.001) {
       float dFocus = length(p - uFocusPos);
-      float spot = 1.0 - smoothstep(uFocusRadius * 0.75, uFocusRadius * 2.55, dFocus);
-      float dimFactor = mix(1.0, 0.36 + spot * 0.62, uDimAmount);
+      float spot = 1.0 - smoothstep(uFocusRadius * 0.65, uFocusRadius * 2.45, dFocus);
+      float dimFactor = mix(1.0, 0.30 + spot * 0.68, uDimAmount);
       col *= dimFactor;
     }
 
@@ -282,30 +314,54 @@ const QUAD_FRAG = `
   uniform sampler2D uTex;
   uniform float uOpacity;
   uniform float uDim;
+  uniform float uBlur;
   uniform float uHighlight;
   uniform float uIsShadow;
+  uniform vec2 uTilt;
 
   void main() {
     vec4 tex = texture2D(uTex, vUv);
-    if (tex.a * uOpacity < 0.003) discard;
 
     if (uIsShadow > 0.5) {
+      if (tex.a * uOpacity < 0.003) discard;
       gl_FragColor = vec4(tex.rgb, tex.a * uOpacity);
       return;
     }
 
-    vec3 col = tex.rgb;
-
-    if (uDim > 0.001) {
-      float luma = dot(col, vec3(0.299, 0.587, 0.114));
-      vec3 desaturated = mix(col, vec3(luma), uDim * 0.48);
-      col = desaturated * (1.0 - uDim * 0.52);
+    // Subtle 5-tap optical depth-of-field blur on unfocused background plates
+    if (uBlur > 0.02) {
+      float off = 0.0065 * uBlur;
+      vec4 s1 = texture2D(uTex, vUv + vec2(off, 0.0));
+      vec4 s2 = texture2D(uTex, vUv - vec2(off, 0.0));
+      vec4 s3 = texture2D(uTex, vUv + vec2(0.0, off));
+      vec4 s4 = texture2D(uTex, vUv - vec2(0.0, off));
+      tex = tex * 0.36 + (s1 + s2 + s3 + s4) * 0.16;
     }
 
+    if (tex.a * uOpacity < 0.004) discard;
+
+    vec3 col = tex.rgb;
+
+    // Gentle desaturation + shading when dimmed by category filter or focus mode
+    if (uDim > 0.001) {
+      float luma = dot(col, vec3(0.299, 0.587, 0.114));
+      vec3 desaturated = mix(col, vec3(luma), uDim * 0.46);
+      col = desaturated * (1.0 - uDim * 0.54);
+    }
+
+    // Realistic overhead ceramic/metal specular highlight sweep on hover & detail zoom
     if (uHighlight > 0.001) {
-      float radial = 1.0 - length((vUv - vec2(0.5)) * 2.0);
-      float rimGlow = smoothstep(0.0, 0.25, radial) * (1.0 - smoothstep(0.18, 0.55, radial));
-      col += vec3(1.0, 0.94, 0.72) * (uHighlight * 0.065 + rimGlow * uHighlight * 0.14);
+      vec2 centered = (vUv - vec2(0.5)) * 2.0;
+      float r = length(centered);
+      // Outer metallic/ceramic rim band (r ~ 0.78..0.94)
+      float rimBand = smoothstep(0.68, 0.85, r) * (1.0 - smoothstep(0.88, 0.99, r));
+      // Dynamic specular direction shifting subtly with camera tilt
+      vec2 lightVec = normalize(vec2(-0.62 - uTilt.x * 0.45, -0.62 + uTilt.y * 0.45));
+      float dirSpec = pow(max(0.0, dot(normalize(centered + vec2(0.0001)), lightVec)), 3.2);
+      // Subtle glossy sheen across food surface (ghee/oil/honey reflection)
+      float gloss = exp(-dot(centered - lightVec * 0.32, centered - lightVec * 0.32) * 3.8);
+      vec3 specColor = vec3(1.0, 0.96, 0.84);
+      col += specColor * uHighlight * (rimBand * dirSpec * 0.34 + gloss * 0.09 + 0.03);
     }
 
     gl_FragColor = vec4(col, tex.a * uOpacity);
@@ -350,7 +406,8 @@ function isPowerOfTwo(n: number): boolean {
 function uploadTexture(
   gl: WebGLRenderingContext,
   source: HTMLCanvasElement | HTMLImageElement,
-  existingTex?: WebGLTexture | null
+  existingTex?: WebGLTexture | null,
+  repeat = false
 ): WebGLTexture {
   const tex = existingTex || gl.createTexture();
   if (!tex) throw new Error('Unable to create WebGL texture');
@@ -360,15 +417,20 @@ function uploadTexture(
 
   const w = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
   const h = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
-  if (w > 0 && h > 0 && isPowerOfTwo(w) && isPowerOfTwo(h)) {
+  const pot = w > 0 && h > 0 && isPowerOfTwo(w) && isPowerOfTwo(h);
+
+  if (pot) {
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    const wrap = repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
   } else {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   return tex;
 }
 
@@ -397,12 +459,16 @@ export class SufraWebGLEngine {
   private pointerNX = 0;
   private pointerNY = 0;
 
-  private camX = createSpring(0, 115, 19);
-  private camY = createSpring(0.02, 115, 19);
-  private camZoom = createSpring(2.65, 90, 17);
-  private tiltX = createSpring(0, 85, 16);
-  private tiltY = createSpring(0, 85, 16);
-  private focusDim = createSpring(0, 110, 18);
+  // Smooth damped springs for camera motion & optical transitions
+  private camX = createSpring(0, 108, 18.5);
+  private camY = createSpring(0.02, 108, 18.5);
+  private camZoom = createSpring(2.65, 86, 16.5);
+  private tiltX = createSpring(0, 82, 15.5);
+  private tiltY = createSpring(0, 82, 15.5);
+  private focusDim = createSpring(0, 105, 18);
+
+  private clothTexReady = false;
+  private clothTexMix = 0;
 
   private focusWorldX = 0;
   private focusWorldY = 0;
@@ -419,8 +485,10 @@ export class SufraWebGLEngine {
   private clothProg!: WebGLProgram;
   private quadProg!: WebGLProgram;
   private quadBuffer!: WebGLBuffer;
+  private clothTex!: WebGLTexture;
   private breadTex!: WebGLTexture;
   private shadowTex!: WebGLTexture;
+  private contactShadowTex!: WebGLTexture;
   private colDark: [number, number, number];
   private colMid: [number, number, number];
   private colWhite: [number, number, number];
@@ -430,6 +498,8 @@ export class SufraWebGLEngine {
     uViewProj: WebGLUniformLocation | null;
     uCenter: WebGLUniformLocation | null;
     uHalfSize: WebGLUniformLocation | null;
+    uClothTex: WebGLUniformLocation | null;
+    uClothTexMix: WebGLUniformLocation | null;
     uColorDark: WebGLUniformLocation | null;
     uColorMid: WebGLUniformLocation | null;
     uColorWhite: WebGLUniformLocation | null;
@@ -449,8 +519,10 @@ export class SufraWebGLEngine {
     uTex: WebGLUniformLocation | null;
     uOpacity: WebGLUniformLocation | null;
     uDim: WebGLUniformLocation | null;
+    uBlur: WebGLUniformLocation | null;
     uHighlight: WebGLUniformLocation | null;
     uIsShadow: WebGLUniformLocation | null;
+    uTilt: WebGLUniformLocation | null;
   };
 
   constructor(canvas: HTMLCanvasElement, themeColors: Partial<ThemeColors>) {
@@ -493,6 +565,8 @@ export class SufraWebGLEngine {
       uViewProj: gl.getUniformLocation(this.clothProg, 'uViewProj'),
       uCenter: gl.getUniformLocation(this.clothProg, 'uCenter'),
       uHalfSize: gl.getUniformLocation(this.clothProg, 'uHalfSize'),
+      uClothTex: gl.getUniformLocation(this.clothProg, 'uClothTex'),
+      uClothTexMix: gl.getUniformLocation(this.clothProg, 'uClothTexMix'),
       uColorDark: gl.getUniformLocation(this.clothProg, 'uColorDark'),
       uColorMid: gl.getUniformLocation(this.clothProg, 'uColorMid'),
       uColorWhite: gl.getUniformLocation(this.clothProg, 'uColorWhite'),
@@ -512,17 +586,35 @@ export class SufraWebGLEngine {
       uTex: gl.getUniformLocation(this.quadProg, 'uTex'),
       uOpacity: gl.getUniformLocation(this.quadProg, 'uOpacity'),
       uDim: gl.getUniformLocation(this.quadProg, 'uDim'),
+      uBlur: gl.getUniformLocation(this.quadProg, 'uBlur'),
       uHighlight: gl.getUniformLocation(this.quadProg, 'uHighlight'),
       uIsShadow: gl.getUniformLocation(this.quadProg, 'uIsShadow'),
+      uTilt: gl.getUniformLocation(this.quadProg, 'uTilt'),
     };
+
+    // Tiny 2x2 placeholder cloth texture until photorealistic tablecloth.webp finishes loading
+    const dummyCanvas = document.createElement('canvas');
+    dummyCanvas.width = 2;
+    dummyCanvas.height = 2;
+    this.clothTex = uploadTexture(gl, dummyCanvas, null, true);
 
     this.breadTex = uploadTexture(gl, createFlatbreadCanvas(1024));
     this.shadowTex = uploadTexture(gl, createShadowCanvas(256));
+    this.contactShadowTex = uploadTexture(gl, createContactShadowCanvas(256));
 
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
     this.resize();
+  }
+
+  public updateClothTexture(source: HTMLCanvasElement | HTMLImageElement): void {
+    this.clothTex = uploadTexture(this.gl, source, this.clothTex, true);
+    this.clothTexReady = true;
+  }
+
+  public updateBreadTexture(source: HTMLCanvasElement | HTMLImageElement): void {
+    this.breadTex = uploadTexture(this.gl, source, this.breadTex, false);
   }
 
   public resize(): void {
@@ -557,11 +649,12 @@ export class SufraWebGLEngine {
       targetY: def.y,
       radius: def.radius,
       targetRadius: def.radius,
-      rotation: (((idx * 1.618) % 1) - 0.5) * 0.14,
+      rotation: (((idx * 1.618) % 1) - 0.5) * 0.08,
       scale: createSpring(0.0, 145, 16),
       opacity: 0.0,
       hover: createSpring(0.0, 210, 20),
       dim: 0.0,
+      blur: 0.0,
       visibleInLayout: true,
       screenX: 0,
       screenY: 0,
@@ -625,7 +718,7 @@ export class SufraWebGLEngine {
     this.introComplete = false;
     this.introHudShown = false;
 
-    const startZoom = this.isMobile ? 2.05 : 2.55;
+    const startZoom = this.isMobile ? 2.08 : 2.58;
     this.camX.value = this.breadPos.x;
     this.camX.target = this.breadPos.x;
     this.camX.velocity = 0;
@@ -683,10 +776,10 @@ export class SufraWebGLEngine {
     if (!p) return;
 
     const aspect = this.width / Math.max(1, this.height);
-    const targetScreenDiameterFrac = this.isMobile ? 0.44 : 0.46;
+    const targetScreenDiameterFrac = this.isMobile ? 0.45 : 0.48;
     const desiredWorldHalfH = p.targetRadius / (targetScreenDiameterFrac * 0.5);
     const desiredEyeZ = desiredWorldHalfH / Math.tan(this.fovRad * 0.5);
-    const targetZoom = Math.min(4.6, Math.max(1.85, this.baseCamZ / desiredEyeZ));
+    const targetZoom = Math.min(4.8, Math.max(1.85, this.baseCamZ / desiredEyeZ));
 
     const visibleHalfH = (this.baseCamZ / targetZoom) * Math.tan(this.fovRad * 0.5);
     const visibleHalfW = visibleHalfH * aspect;
@@ -776,6 +869,10 @@ export class SufraWebGLEngine {
   }
 
   private _update(now: number, dt: number): void {
+    if (this.clothTexReady && this.clothTexMix < 1) {
+      this.clothTexMix = Math.min(1, lerpExp(this.clothTexMix, 1, 8, dt) + 0.005);
+    }
+
     if (this.introStartTime !== null && !this.introComplete) {
       const t = now - this.introStartTime;
       if (t >= 0.14) {
@@ -797,8 +894,8 @@ export class SufraWebGLEngine {
         this.tiltX.target = 0.04;
         this.tiltY.target = -0.34;
       } else {
-        this.tiltX.target = -0.32 + this.pointerNX * 0.06;
-        this.tiltY.target = -0.22 + this.pointerNY * 0.06;
+        this.tiltX.target = -0.32 + this.pointerNX * 0.065;
+        this.tiltY.target = -0.22 + this.pointerNY * 0.065;
       }
     } else {
       this.tiltX.target = this.isMobile ? 0 : this.pointerNX * 0.11;
@@ -841,6 +938,7 @@ export class SufraWebGLEngine {
       let targetScale = 0.0;
       let targetOpacity = 0.0;
       let targetDim = 0.0;
+      let targetBlur = 0.0;
 
       if (unlocked && p.visibleInLayout) {
         targetScale = 1.0;
@@ -848,23 +946,27 @@ export class SufraWebGLEngine {
 
         if (hasFocus) {
           if (isFocused) {
-            targetScale = 1.04;
+            targetScale = 1.045;
             targetOpacity = 1.0;
             targetDim = 0.0;
+            targetBlur = 0.0;
           } else {
             targetScale = 0.94;
-            targetOpacity = 0.55;
-            targetDim = 0.85;
+            targetOpacity = 0.56;
+            targetDim = 0.86;
+            targetBlur = 1.0;
           }
         } else {
           if (!matchesCat) {
             targetScale = 0.91;
-            targetOpacity = 0.34;
+            targetOpacity = 0.36;
             targetDim = 0.78;
+            targetBlur = 0.35;
           } else if (this.activeCategoryId !== 'all') {
             targetScale = 1.035;
             targetOpacity = 1.0;
             targetDim = 0.0;
+            targetBlur = 0.0;
           }
         }
       }
@@ -877,12 +979,13 @@ export class SufraWebGLEngine {
 
       p.opacity = lerpExp(p.opacity, targetOpacity, 9.5, dt);
       p.dim = lerpExp(p.dim, targetDim, 9.5, dt);
+      p.blur = lerpExp(p.blur, targetBlur, 8.5, dt);
       p.effectiveOpacity = p.opacity;
 
-      const hoverLift = p.hover.value * 0.032 + (isFocused ? 0.028 : 0.0);
+      const hoverLift = p.hover.value * 0.036 + (isFocused ? 0.03 : 0.0);
       const baseZ = p.isHero ? 0.038 : 0.02;
       const z = baseZ + hoverLift;
-      const finalScale = Math.max(0.001, p.scale.value * (1 + p.hover.value * 0.065));
+      const finalScale = Math.max(0.001, p.scale.value * (1 + p.hover.value * 0.068));
       const finalR = p.radius * finalScale;
 
       p.renderZ = z;
@@ -902,10 +1005,15 @@ export class SufraWebGLEngine {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
 
-    // Pass 1: Procedural Checkered Tablecloth
+    // Pass 1: Photorealistic + Procedural Checkered Tablecloth
     gl.useProgram(this.clothProg);
     gl.enableVertexAttribArray(this.clothLoc.aPos);
     gl.vertexAttribPointer(this.clothLoc.aPos, 2, gl.FLOAT, false, 0, 0);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.clothTex);
+    gl.uniform1i(this.clothLoc.uClothTex, 0);
+    gl.uniform1f(this.clothLoc.uClothTexMix, this.clothTexMix);
 
     gl.uniformMatrix4fv(this.clothLoc.uViewProj, false, this.viewProj);
     gl.uniform2f(this.clothLoc.uCenter, this.camX.value, this.camY.value);
@@ -921,11 +1029,12 @@ export class SufraWebGLEngine {
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // Pass 2: Flatbread & Dish Plates
+    // Pass 2: Flatbread & Dish Plates with Multi-Layer Contact + Ambient Shadows
     gl.useProgram(this.quadProg);
     gl.enableVertexAttribArray(this.quadLoc.aPos);
     gl.vertexAttribPointer(this.quadLoc.aPos, 2, gl.FLOAT, false, 0, 0);
     gl.uniformMatrix4fv(this.quadLoc.uViewProj, false, this.viewProj);
+    gl.uniform2f(this.quadLoc.uTilt, this.tiltX.value, this.tiltY.value);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(this.quadLoc.uTex, 0);
 
@@ -938,6 +1047,7 @@ export class SufraWebGLEngine {
       rot: number,
       opacity: number,
       dim: number,
+      blur: number,
       highlight: number,
       isShadow: boolean
     ) => {
@@ -948,20 +1058,37 @@ export class SufraWebGLEngine {
       gl.uniform1f(this.quadLoc.uRotation, rot);
       gl.uniform1f(this.quadLoc.uOpacity, opacity);
       gl.uniform1f(this.quadLoc.uDim, dim);
+      gl.uniform1f(this.quadLoc.uBlur, blur);
       gl.uniform1f(this.quadLoc.uHighlight, highlight);
       gl.uniform1f(this.quadLoc.uIsShadow, isShadow ? 1.0 : 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     };
 
+    // 2a. Flatbread: broad ambient drop shadow + crisp dark contact occlusion + bread mesh
     const breadDim = this.focusDim.value * 0.62;
+    const breadBlur = this.focusDim.value * 0.55;
     drawQuad(
       this.shadowTex,
-      this.breadPos.x + 0.022,
-      this.breadPos.y - 0.028,
-      0.003,
-      this.breadRadius * 1.12,
+      this.breadPos.x + 0.026,
+      this.breadPos.y - 0.032,
+      0.002,
+      this.breadRadius * 1.15,
       0,
-      0.84 * (1 - this.focusDim.value * 0.35),
+      0.78 * (1 - this.focusDim.value * 0.35),
+      0,
+      0,
+      0,
+      true
+    );
+    drawQuad(
+      this.contactShadowTex,
+      this.breadPos.x + 0.008,
+      this.breadPos.y - 0.011,
+      0.005,
+      this.breadRadius * 1.01,
+      0,
+      0.66 * (1 - this.focusDim.value * 0.3),
+      0,
       0,
       0,
       true
@@ -972,13 +1099,15 @@ export class SufraWebGLEngine {
       this.breadPos.y,
       0.014,
       this.breadRadius,
-      0.08,
+      0.05,
       1.0,
       breadDim,
+      breadBlur,
       0,
       false
     );
 
+    // 2b. Sort plates cleanly back-to-front
     const drawOrder = this.plates.slice().sort((a, b) => {
       const pa =
         (a.id === this.focusedId ? 100 : 0) +
@@ -995,27 +1124,51 @@ export class SufraWebGLEngine {
       if (p.opacity <= 0.004 || p.renderRadius <= 0.001) continue;
 
       const isFocused = p.id === this.focusedId;
-      const lift = p.hover.value + (isFocused ? 0.85 : 0.0);
-
-      const shadowOffsetX = (0.016 + lift * 0.016) * (p.radius / 0.16);
-      const shadowOffsetY = -(0.022 + lift * 0.02) * (p.radius / 0.16);
-      const shadowRadius = p.renderRadius * (1.16 + lift * 0.08);
+      const lift = p.hover.value + (isFocused ? 0.9 : 0.0);
+      const scaleNorm = p.radius / 0.16;
       const shadowZ = p.isHero ? 0.018 : 0.004;
-      const shadowAlpha = p.opacity * (0.76 - lift * 0.14) * (1 - p.dim * 0.45);
+
+      // Broad soft ambient drop shadow (expands & shifts down-right as plate lifts)
+      const ambOffsetX = (0.018 + lift * 0.022) * scaleNorm;
+      const ambOffsetY = -(0.024 + lift * 0.028) * scaleNorm;
+      const ambRadius = p.renderRadius * (1.2 + lift * 0.11);
+      const ambAlpha = p.opacity * (0.72 - lift * 0.14) * (1 - p.dim * 0.45);
 
       drawQuad(
         this.shadowTex,
-        p.x + shadowOffsetX,
-        p.y + shadowOffsetY,
+        p.x + ambOffsetX,
+        p.y + ambOffsetY,
         shadowZ,
-        shadowRadius,
+        ambRadius,
         0,
-        shadowAlpha,
+        ambAlpha,
+        0,
         0,
         0,
         true
       );
 
+      // Tight physical contact occlusion shadow directly hugging the vessel base
+      const contactOffsetX = (0.005 + lift * 0.007) * scaleNorm;
+      const contactOffsetY = -(0.007 + lift * 0.009) * scaleNorm;
+      const contactRadius = p.renderRadius * (1.015 + lift * 0.025);
+      const contactAlpha = p.opacity * (0.74 - lift * 0.34) * (1 - p.dim * 0.5);
+
+      drawQuad(
+        this.contactShadowTex,
+        p.x + contactOffsetX,
+        p.y + contactOffsetY,
+        shadowZ + 0.002,
+        contactRadius,
+        0,
+        contactAlpha,
+        0,
+        0,
+        0,
+        true
+      );
+
+      // Plate photograph with dynamic specular rim highlight on hover / focus
       drawQuad(
         p.tex,
         p.x,
@@ -1025,7 +1178,8 @@ export class SufraWebGLEngine {
         p.rotation,
         p.opacity,
         p.dim,
-        p.hover.value * 0.85 + (isFocused ? 0.4 : 0),
+        p.blur,
+        p.hover.value * 0.9 + (isFocused ? 0.65 : 0),
         false
       );
     }

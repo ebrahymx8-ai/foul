@@ -1,8 +1,8 @@
 /**
  * ============================================================================
  *  SUFRA MENU CONFIGURATION — فول القرموشي
- *  Single source of truth for restaurant branding, categories, dishes,
- *  pricing, variants, and visual dish descriptors.
+ *  Single source of truth for restaurant branding, scene photography assets,
+ *  categories, dishes, pricing, variants, and fallback visual descriptors.
  *  All UI & WebGL components read purely from these exports.
  * ============================================================================
  */
@@ -60,10 +60,14 @@ export interface MenuItem {
   id: string;
   name: string;
   categoryId: string;
+  /** Local WebP/PNG or remote top-down transparent circular dish photography */
   image: string;
+  /** Set true when image already includes a transparent background & vessel rim */
+  imagePreframed?: boolean;
   slot: DishSlot;
   basePrice: number;
   variants?: DishVariant[];
+  /** Optional procedural fallback visual recipe if image fails to load */
   visual?: DishVisualSpec;
 }
 
@@ -83,10 +87,16 @@ export interface ThemeColors {
   pillBg: string;
 }
 
+export interface SceneAssets {
+  tablecloth: string;
+  flatbread: string;
+}
+
 export interface RestaurantConfig {
   name: string;
   currency: string;
   themeColors: ThemeColors;
+  assets: SceneAssets;
 }
 
 export const RESTAURANT_CONFIG: RestaurantConfig = {
@@ -101,6 +111,10 @@ export const RESTAURANT_CONFIG: RestaurantConfig = {
     accentDarkText: '#111d15',
     categoryBarBg: 'rgba(11, 34, 20, 0.86)',
     pillBg: 'rgba(10, 22, 15, 0.82)',
+  },
+  assets: {
+    tablecloth: './images/tablecloth.webp',
+    flatbread: './images/tamees-bread.webp',
   },
 };
 
@@ -120,7 +134,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'foul-qlaba',
     name: 'فول قلابة',
     categoryId: 'foul-lentils',
-    image: '',
+    image: './images/foul-qlaba.webp',
+    imagePreframed: true,
     slot: 'hero',
     basePrice: 10,
     variants: [
@@ -142,7 +157,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'foul-jarrah',
     name: 'فول جرة قرموشي',
     categoryId: 'foul-lentils',
-    image: '',
+    image: './images/foul-jarrah.webp',
+    imagePreframed: true,
     slot: 'hero',
     basePrice: 11,
     variants: [
@@ -164,7 +180,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'adas-qlaba',
     name: 'عدس قلابة',
     categoryId: 'foul-lentils',
-    image: '',
+    image: './images/adas-qlaba.webp',
+    imagePreframed: true,
     slot: 'hero',
     basePrice: 10,
     variants: [
@@ -185,7 +202,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'masoub-royal',
     name: 'معصوب ملكي',
     categoryId: 'masoub-areekah',
-    image: '',
+    image: './images/masoub-royal.webp',
+    imagePreframed: true,
     slot: 'hero',
     basePrice: 16,
     variants: [
@@ -210,7 +228,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'areekah-southern',
     name: 'عريكة جنوبية',
     categoryId: 'masoub-areekah',
-    image: '',
+    image: './images/areekah-southern.webp',
+    imagePreframed: true,
     slot: 'innerRight',
     basePrice: 18,
     variants: [
@@ -231,7 +250,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'kebdah-saj',
     name: 'كبدة صاج',
     categoryId: 'qalayat',
-    image: '',
+    image: './images/kebdah-saj.webp',
+    imagePreframed: true,
     slot: 'innerRight',
     basePrice: 22,
     variants: [
@@ -252,7 +272,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'shakshouka-adani',
     name: 'شكشوكة عدني',
     categoryId: 'qalayat',
-    image: '',
+    image: './images/shakshouka-adani.webp',
+    imagePreframed: true,
     slot: 'innerRight',
     basePrice: 12,
     variants: [
@@ -277,7 +298,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'lahsa-cheese',
     name: 'لحسة جبن',
     categoryId: 'qalayat',
-    image: '',
+    image: './images/lahsa-cheese.webp',
+    imagePreframed: true,
     slot: 'innerLeft',
     basePrice: 15,
     variants: [
@@ -298,7 +320,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'mutabbaq-savory',
     name: 'مطبق مالح',
     categoryId: 'mutabbaq',
-    image: '',
+    image: './images/mutabbaq-savory.webp',
+    imagePreframed: true,
     slot: 'innerLeft',
     basePrice: 11,
     variants: [
@@ -320,7 +343,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'mutabbaq-sweet',
     name: 'مطبق حلو',
     categoryId: 'mutabbaq',
-    image: '',
+    image: './images/mutabbaq-sweet.webp',
+    imagePreframed: true,
     slot: 'innerLeft',
     basePrice: 12,
     variants: [
@@ -345,7 +369,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'adani-tea',
     name: 'شاي عدني',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/adani-tea.webp',
+    imagePreframed: true,
     slot: 'outerRight',
     basePrice: 5,
     variants: [
@@ -366,7 +391,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'red-mint-tea',
     name: 'شاي بنعناع',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/red-mint-tea.webp',
+    imagePreframed: true,
     slot: 'outerRight',
     basePrice: 3,
     variants: [
@@ -386,7 +412,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'karak-tea',
     name: 'شاي كرك',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/karak-tea.webp',
+    imagePreframed: true,
     slot: 'outerRight',
     basePrice: 6,
     variants: [
@@ -406,7 +433,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'saudi-coffee',
     name: 'قهوة سعودية',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/saudi-coffee.webp',
+    imagePreframed: true,
     slot: 'outerRight',
     basePrice: 8,
     variants: [
@@ -427,7 +455,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'fresh-orange',
     name: 'عصير برتقال',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/fresh-orange.webp',
+    imagePreframed: true,
     slot: 'outerRight',
     basePrice: 10,
     variants: [
@@ -451,7 +480,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'tamees-cheese',
     name: 'تميس بالجبن',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/tamees-cheese.webp',
+    imagePreframed: true,
     slot: 'outerLeft',
     basePrice: 8,
     variants: [
@@ -472,7 +502,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'fasolia-dry',
     name: 'فاصوليا ناشفة',
     categoryId: 'qalayat',
-    image: '',
+    image: './images/fasolia-dry.webp',
+    imagePreframed: true,
     slot: 'outerLeft',
     basePrice: 11,
     variants: [
@@ -493,7 +524,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'spicy-daqoos',
     name: 'دقس حار',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/spicy-daqoos.webp',
+    imagePreframed: true,
     slot: 'outerLeft',
     basePrice: 3,
     variants: [
@@ -513,7 +545,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'tahini-lemon',
     name: 'طحينة بالليمون',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/tahini-lemon.webp',
+    imagePreframed: true,
     slot: 'outerLeft',
     basePrice: 4,
     variants: [
@@ -533,7 +566,8 @@ export const MENU_ITEMS: MenuItem[] = [
     id: 'greens-pickles',
     name: 'خضار ومخلل',
     categoryId: 'extras-drinks',
-    image: '',
+    image: './images/greens-pickles.webp',
+    imagePreframed: true,
     slot: 'outerLeft',
     basePrice: 4,
     variants: [

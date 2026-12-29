@@ -288,6 +288,7 @@ function bootstrap(): void {
     isMobile: false,
     worldUnitsPerPx: 0.002,
     thumbs: new Map<string, string>(),
+    fallbackThumbs: new Map<string, string>(),
     labelEls: new Map<string, HTMLButtonElement>(),
     addFlashTimer: null as number | null,
   };
@@ -312,10 +313,12 @@ function bootstrap(): void {
     state.activeCategoryId
   );
 
-  // Build procedural top-down dish textures for every configured item
+  // Build instant procedural fallback canvases so Frame 0 renders immediately with zero empty holes
   const plateDefs: PlateInputDef[] = items.map((item) => {
     const plateCanvas = createDishPlateCanvas(item, 512);
-    state.thumbs.set(item.id, plateCanvas.toDataURL('image/png'));
+    const fallbackUrl = plateCanvas.toDataURL('image/png');
+    state.fallbackThumbs.set(item.id, fallbackUrl);
+    state.thumbs.set(item.id, item.image || fallbackUrl);
     const pos = initialLayout.positions[item.id] ?? { x: 0, y: 0, radius: 0.14 };
     return {
       id: item.id,
@@ -331,29 +334,78 @@ function bootstrap(): void {
 
   engine.setPlates(plateDefs);
 
-  // Upgrade seamlessly to custom external image whenever item.image is provided
+  // Load photorealistic WebP scene assets (tablecloth & Tamees bread) with high priority
   const isHttp = window.location.protocol === 'http:' || window.location.protocol === 'https:';
-  for (const item of items) {
-    if (!item.image) continue;
+  const loadSceneImage = (src: string, highPriority: boolean, onReady: (img: HTMLImageElement) => void, onFail?: () => void) => {
+    if (!src) return;
     const img = new Image();
-    if (isHttp || /^https?:\/\//i.test(item.image)) {
+    img.decoding = 'async';
+    if (highPriority && 'fetchPriority' in img) {
+      (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = 'high';
+    }
+    if (isHttp || /^https?:\/\//i.test(src)) {
       img.crossOrigin = 'anonymous';
     }
-    img.onload = () => {
-      try {
-        const plateCanvas = createImagePlateCanvas(img, item.slot, item.visual?.vessel, 512);
-        engine.updatePlateTexture(item.id, plateCanvas);
-        try {
-          state.thumbs.set(item.id, plateCanvas.toDataURL('image/png'));
-        } catch {
-          state.thumbs.set(item.id, item.image);
-        }
-        if (state.isCartOpen) renderCartDrawer();
-      } catch (texErr) {
-        console.warn('Could not bind dish image texture for', item.id, texErr);
-      }
+    img.onload = () => onReady(img);
+    img.onerror = () => {
+      if (onFail) onFail();
     };
-    img.src = item.image;
+    img.src = src;
+  };
+
+  if (RESTAURANT_CONFIG.assets?.tablecloth) {
+    loadSceneImage(RESTAURANT_CONFIG.assets.tablecloth, true, (img) => {
+      try {
+        engine.updateClothTexture(img);
+      } catch (err) {
+        console.warn('Fallback to procedural tablecloth:', err);
+      }
+    });
+  }
+
+  if (RESTAURANT_CONFIG.assets?.flatbread) {
+    loadSceneImage(RESTAURANT_CONFIG.assets.flatbread, true, (img) => {
+      try {
+        engine.updateBreadTexture(img);
+      } catch (err) {
+        console.warn('Fallback to procedural flatbread:', err);
+      }
+    });
+  }
+
+  // Upgrade every dish seamlessly to its photorealistic WebP overhead photograph
+  for (const item of items) {
+    if (!item.image) continue;
+    loadSceneImage(
+      item.image,
+      item.slot === 'hero',
+      (img) => {
+        try {
+          if (item.imagePreframed) {
+            engine.updatePlateTexture(item.id, img);
+            state.thumbs.set(item.id, item.image);
+          } else {
+            const plateCanvas = createImagePlateCanvas(img, item.slot, item.visual?.vessel, 512);
+            engine.updatePlateTexture(item.id, plateCanvas);
+            try {
+              state.thumbs.set(item.id, plateCanvas.toDataURL('image/png'));
+            } catch {
+              state.thumbs.set(item.id, item.image);
+            }
+          }
+          if (state.isCartOpen) renderCartDrawer();
+        } catch (texErr) {
+          console.warn('Fallback to procedural plate for', item.id, texErr);
+          const fb = state.fallbackThumbs.get(item.id);
+          if (fb) state.thumbs.set(item.id, fb);
+        }
+      },
+      () => {
+        // onError fallback: keep procedural culinary texture & thumbnail, zero broken images
+        const fb = state.fallbackThumbs.get(item.id);
+        if (fb) state.thumbs.set(item.id, fb);
+      }
+    );
   }
 
   function createPlateLabels(): void {
@@ -705,8 +757,14 @@ function bootstrap(): void {
 
       const thumb = document.createElement('img');
       thumb.className = 'cart-row-thumb';
-      thumb.src = state.thumbs.get(row.itemId) ?? '';
+      thumb.loading = 'lazy';
+      thumb.decoding = 'async';
+      thumb.src = state.thumbs.get(row.itemId) ?? state.fallbackThumbs.get(row.itemId) ?? '';
       thumb.alt = row.name;
+      thumb.onerror = () => {
+        const fb = state.fallbackThumbs.get(row.itemId);
+        if (fb && thumb.src !== fb) thumb.src = fb;
+      };
 
       const info = document.createElement('div');
       info.className = 'cart-row-info';

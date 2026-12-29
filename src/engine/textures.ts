@@ -1067,10 +1067,30 @@ export function createShadowCanvas(size = 256): HTMLCanvasElement {
   const ctx = canvas.getContext('2d')!;
   const c = size * 0.5;
   const grad = ctx.createRadialGradient(c, c, size * 0.14, c, c, size * 0.5);
-  grad.addColorStop(0.0, 'rgba(6, 20, 11, 0.62)');
-  grad.addColorStop(0.42, 'rgba(6, 20, 11, 0.42)');
-  grad.addColorStop(0.7, 'rgba(6, 20, 11, 0.16)');
+  grad.addColorStop(0.0, 'rgba(6, 20, 11, 0.56)');
+  grad.addColorStop(0.42, 'rgba(6, 20, 11, 0.36)');
+  grad.addColorStop(0.72, 'rgba(6, 20, 11, 0.12)');
   grad.addColorStop(1.0, 'rgba(6, 20, 11, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  return canvas;
+}
+
+/**
+ * Tight physical contact occlusion shadow directly hugging the base of each bowl,
+ * plate, and flatbread where it meets the tablecloth.
+ */
+export function createContactShadowCanvas(size = 256): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const c = size * 0.5;
+  const grad = ctx.createRadialGradient(c, c, size * 0.28, c, c, size * 0.5);
+  grad.addColorStop(0.0, 'rgba(4, 14, 8, 0.72)');
+  grad.addColorStop(0.72, 'rgba(4, 14, 8, 0.62)');
+  grad.addColorStop(0.88, 'rgba(4, 14, 8, 0.24)');
+  grad.addColorStop(1.0, 'rgba(4, 14, 8, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   return canvas;
