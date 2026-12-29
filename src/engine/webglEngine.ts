@@ -3,16 +3,17 @@
  *  PURE WEBGL 1.0 PHOTOREALISTIC OVERHEAD "SUFRA" ENGINE
  *  - Hybrid photographic + procedural woven checkered tablecloth shader
  *  - Multi-layer contact occlusion + soft ambient drop shadows
- *  - Dynamic ceramic/stainless-steel specular rim highlight on hover & zoom
+ *  - Real-time photo-bump-mapped overhead liquid oil/ghee/honey specular sheen
+ *    & natural culinary surface grading masked strictly to the inner bowl
  *  - Spring-eased interactive plate spin (tap-to-spin & variant switch kicks)
- *  - Live animated visual topping overlays locked 1:1 to plate rotation
- *  - Custom GLSL animated rising charcoal smoke & steam wisps (مبخر / براد)
+ *  - Soft feathered organic topping blends locked 1:1 to plate rotation
+ *  - Delicate, airy GLSL rising charcoal smoke & steam wisps (مبخر / براد)
  * ============================================================================
  */
 
 import type { DishSlot, ThemeColors, ToppingEffectId } from '../data/menuConfig';
 import { createContactShadowCanvas, createFlatbreadCanvas, createShadowCanvas } from './textures';
-import { getToppingOverlay } from './toppingTextures';
+import { getToppingOverlay, NEUTRAL_OPTICAL, type ToppingOpticalProfile } from './toppingTextures';
 
 export interface PlateInputDef {
   id: string;
@@ -50,11 +51,24 @@ interface SpringState {
 
 interface ActiveToppingLayer {
   effectId: ToppingEffectId;
+  hasCanvas: boolean;
   scale: SpringState;
   opacity: number;
   removing: boolean;
   hasSmoke: boolean;
   smokeStyle: 'charcoal' | 'steam';
+  smokeStrength: number;
+}
+
+interface LiveOpticalState {
+  oilGloss: number;
+  oilTintR: number;
+  oilTintG: number;
+  oilTintB: number;
+  warmth: number;
+  richness: number;
+  smokeDarken: number;
+  target: ToppingOpticalProfile;
 }
 
 export interface ProjectedPlate {
@@ -80,6 +94,7 @@ export interface ProjectedPlate {
   blur: number;
   visibleInLayout: boolean;
   toppings: ActiveToppingLayer[];
+  optical: LiveOpticalState;
   screenX: number;
   screenY: number;
   screenRadius: number;
@@ -326,6 +341,17 @@ const QUAD_FRAG = `
   uniform float uIsShadow;
   uniform vec2 uTilt;
 
+  // Live realistic optical add-on grading (masked cleanly inside inner bowl)
+  uniform float uOilGloss;
+  uniform vec3 uOilTint;
+  uniform float uWarmth;
+  uniform float uRichness;
+  uniform float uSmokeDarken;
+
+  float lumaOf(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+  }
+
   void main() {
     vec4 tex = texture2D(uTex, vUv);
 
@@ -347,29 +373,78 @@ const QUAD_FRAG = `
     if (tex.a * uOpacity < 0.004) discard;
 
     vec3 col = tex.rgb;
+    vec2 centered = (vUv - vec2(0.5)) * 2.0;
+    float r = length(centered);
+
+    // ------------------------------------------------------------------------
+    // Physically grounded add-on lighting & liquid sheen on real food texture
+    // Strictly feathered inside inner vessel (r < 0.76) so metal/ceramic rim
+    // stays 100% untouched and zero hard circular borders ever appear.
+    // ------------------------------------------------------------------------
+    float hasOptical = uOilGloss + uWarmth + uRichness + uSmokeDarken;
+    if (hasOptical > 0.002) {
+      float innerMask = smoothstep(0.78, 0.46, r);
+
+      // Warm golden-amber / smoked tinting
+      if (uWarmth > 0.001) {
+        vec3 warmCol = col * mix(vec3(1.0), vec3(1.09, 0.99, 0.78), uWarmth * innerMask);
+        col = mix(col, warmCol, 0.85);
+      }
+
+      // Rich appetizing saturation & depth boost (ghee / deluxe / spicy)
+      if (uRichness > 0.001) {
+        float l = lumaOf(col);
+        vec3 boosted = mix(vec3(l), col, 1.0 + uRichness * 0.55 * innerMask);
+        boosted = pow(max(boosted, vec3(0.0)), vec3(1.0 + uRichness * 0.16 * innerMask));
+        col = boosted;
+      }
+
+      // Gentle charcoal-smoked warm darkening (مبخر)
+      if (uSmokeDarken > 0.001) {
+        vec3 roasted = col * vec3(0.92, 0.84, 0.74);
+        col = mix(col, roasted, uSmokeDarken * innerMask * 0.85);
+      }
+
+      // Real photo-bump-mapped overhead specular liquid gloss (olive oil / ghee / honey)
+      if (uOilGloss > 0.001) {
+        float eps = 0.0042;
+        float lx1 = lumaOf(texture2D(uTex, vUv + vec2(eps, 0.0)).rgb);
+        float lx0 = lumaOf(texture2D(uTex, vUv - vec2(eps, 0.0)).rgb);
+        float ly1 = lumaOf(texture2D(uTex, vUv + vec2(0.0, eps)).rgb);
+        float ly0 = lumaOf(texture2D(uTex, vUv - vec2(0.0, eps)).rgb);
+
+        // Derive realistic surface normal from the actual food photograph micro-bumps
+        vec3 surfN = normalize(vec3((lx0 - lx1) * 5.2, (ly0 - ly1) * 5.2, 1.0));
+        vec3 lightDir = normalize(vec3(-0.48 - uTilt.x * 0.35, -0.48 + uTilt.y * 0.35, 0.85));
+        vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
+
+        float specTight = pow(max(0.0, dot(surfN, halfVec)), 26.0);
+        float specBroad = pow(max(0.0, dot(surfN, halfVec)), 6.0);
+        // Subtle organic liquid glaze + crisp specular pinpoints on food ridges
+        col += uOilTint * (specBroad * 0.14 + specTight * 0.34) * uOilGloss * innerMask;
+      }
+    }
 
     if (uDim > 0.001) {
-      float luma = dot(col, vec3(0.299, 0.587, 0.114));
+      float luma = lumaOf(col);
       vec3 desaturated = mix(col, vec3(luma), uDim * 0.46);
       col = desaturated * (1.0 - uDim * 0.54);
     }
 
     if (uHighlight > 0.001) {
-      vec2 centered = (vUv - vec2(0.5)) * 2.0;
-      float r = length(centered);
       float rimBand = smoothstep(0.68, 0.85, r) * (1.0 - smoothstep(0.88, 0.99, r));
       vec2 lightVec = normalize(vec2(-0.62 - uTilt.x * 0.45, -0.62 + uTilt.y * 0.45));
       float dirSpec = pow(max(0.0, dot(normalize(centered + vec2(0.0001)), lightVec)), 3.2);
       float gloss = exp(-dot(centered - lightVec * 0.32, centered - lightVec * 0.32) * 3.8);
       vec3 specColor = vec3(1.0, 0.96, 0.84);
-      col += specColor * uHighlight * (rimBand * dirSpec * 0.34 + gloss * 0.09 + 0.03);
+      col += specColor * uHighlight * (rimBand * dirSpec * 0.30 + gloss * 0.07 + 0.02);
     }
 
     gl_FragColor = vec4(col, tex.a * uOpacity);
   }
 `;
 
-// Animated rising charcoal smoke wisps (مبخر) & delicate tea/coffee steam (براد/دلة)
+// Light, airy, natural rising charcoal smoke (مبخر) & tea/coffee steam wisps
 const STEAM_VERT = `
   attribute vec2 aPos;
   uniform mat4 uViewProj;
@@ -412,7 +487,7 @@ const STEAM_FRAG = `
     float a = 0.5;
     for (int i = 0; i < 4; i++) {
       v += a * noise(p);
-      p = p * 2.03 + vec2(11.3, 7.1);
+      p = p * 2.02 + vec2(13.1, 7.7);
       a *= 0.5;
     }
     return v;
@@ -422,22 +497,20 @@ const STEAM_FRAG = `
     float r = length(vLocal);
     if (r > 0.98 || uIntensity < 0.005) discard;
 
-    // Soft radial mask keeping smoke rising organically over the bowl center
-    float mask = smoothstep(0.95, 0.22, r);
+    // Ultra-soft feathering so smoke has zero visible edge or bounding shape
+    float radialMask = smoothstep(0.96, 0.14, r);
 
-    // Three gently curling upward plumes
-    vec2 p1 = vec2(vLocal.x * 2.4 + sin(vLocal.y * 2.8 - uTime * 1.15) * 0.35, vLocal.y * 1.9 - uTime * 0.72);
-    vec2 p2 = vec2(vLocal.x * 3.1 - cos(vLocal.y * 2.2 - uTime * 0.95) * 0.32, vLocal.y * 2.3 - uTime * 0.54 + 4.2);
+    vec2 p1 = vec2(vLocal.x * 2.2 + sin(vLocal.y * 2.6 - uTime * 0.95) * 0.34, vLocal.y * 1.75 - uTime * 0.58);
+    vec2 p2 = vec2(vLocal.x * 2.9 - cos(vLocal.y * 2.1 - uTime * 0.78) * 0.30, vLocal.y * 2.15 - uTime * 0.44 + 3.7);
 
     float n1 = fbm(p1);
     float n2 = fbm(p2);
-    float wisps = smoothstep(0.38, 0.80, n1 * 0.62 + n2 * 0.48);
+    float wisps = smoothstep(0.44, 0.84, n1 * 0.58 + n2 * 0.46);
 
-    // Slightly denser upward curl above center
-    float verticalFade = smoothstep(-0.85, 0.15, vLocal.y) * smoothstep(0.98, 0.35, vLocal.y);
-    float alpha = wisps * mask * (0.55 + 0.45 * verticalFade) * uIntensity * 0.58;
+    float verticalFade = smoothstep(-0.88, 0.18, vLocal.y) * smoothstep(0.98, 0.28, vLocal.y);
+    float alpha = wisps * radialMask * (0.45 + 0.55 * verticalFade) * uIntensity * 0.34;
 
-    if (alpha < 0.004) discard;
+    if (alpha < 0.003) discard;
     gl_FragColor = vec4(uTint, alpha);
   }
 `;
@@ -599,6 +672,11 @@ export class SufraWebGLEngine {
     uHighlight: WebGLUniformLocation | null;
     uIsShadow: WebGLUniformLocation | null;
     uTilt: WebGLUniformLocation | null;
+    uOilGloss: WebGLUniformLocation | null;
+    uOilTint: WebGLUniformLocation | null;
+    uWarmth: WebGLUniformLocation | null;
+    uRichness: WebGLUniformLocation | null;
+    uSmokeDarken: WebGLUniformLocation | null;
   };
 
   private steamLoc!: {
@@ -677,6 +755,11 @@ export class SufraWebGLEngine {
       uHighlight: gl.getUniformLocation(this.quadProg, 'uHighlight'),
       uIsShadow: gl.getUniformLocation(this.quadProg, 'uIsShadow'),
       uTilt: gl.getUniformLocation(this.quadProg, 'uTilt'),
+      uOilGloss: gl.getUniformLocation(this.quadProg, 'uOilGloss'),
+      uOilTint: gl.getUniformLocation(this.quadProg, 'uOilTint'),
+      uWarmth: gl.getUniformLocation(this.quadProg, 'uWarmth'),
+      uRichness: gl.getUniformLocation(this.quadProg, 'uRichness'),
+      uSmokeDarken: gl.getUniformLocation(this.quadProg, 'uSmokeDarken'),
     };
 
     this.steamLoc = {
@@ -757,6 +840,16 @@ export class SufraWebGLEngine {
         blur: 0.0,
         visibleInLayout: true,
         toppings: [],
+        optical: {
+          oilGloss: 0,
+          oilTintR: 1.0,
+          oilTintG: 0.92,
+          oilTintB: 0.65,
+          warmth: 0,
+          richness: 0,
+          smokeDarken: 0,
+          target: { ...NEUTRAL_OPTICAL },
+        },
         screenX: 0,
         screenY: 0,
         screenRadius: 0,
@@ -778,74 +871,60 @@ export class SufraWebGLEngine {
     p.tex = uploadTexture(this.gl, source, p.tex);
   }
 
-  /**
-   * Triggers a smooth spring-eased rotational impulse on a plate (e.g. +2π on tap
-   * or ~150deg rotational kick on variant selection).
-   */
   public spinPlate(id: string, deltaRad = Math.PI * 2): void {
     const p = this.plateMap.get(id);
     if (!p) return;
     p.spin.target += deltaRad;
-    // Gentle initial rotational impulse so the spin feels crisp and immediate
     p.spin.velocity += deltaRad * 1.15;
   }
 
-  /**
-   * Smoothly animates a live visual topping overlay onto the plate (fade + scale-in)
-   * and animates any previous topping smoothly off the plate (fade + scale-out).
-   */
   public setPlateTopping(id: string, effectId: ToppingEffectId): void {
     const p = this.plateMap.get(id);
     if (!p) return;
 
-    // Mark all other existing toppings for smooth fade + scale-out exit
+    const meta = getToppingOverlay(effectId);
+    p.optical.target = meta ? meta.optical : { ...NEUTRAL_OPTICAL };
+
     let alreadyActive = false;
     for (const layer of p.toppings) {
       if (layer.effectId === effectId && !layer.removing) {
         alreadyActive = true;
       } else if (layer.effectId === effectId && layer.removing) {
-        // Re-activate smoothly if user toggles back quickly
         layer.removing = false;
         layer.scale.target = 1.0;
         alreadyActive = true;
       } else {
         layer.removing = true;
-        layer.scale.target = 0.64;
+        layer.scale.target = 0.72;
       }
     }
 
-    if (alreadyActive || effectId === 'none') return;
+    if (alreadyActive || !meta) return;
 
-    const meta = getToppingOverlay(effectId);
-    if (!meta) return;
-
-    // Upload & cache WebGL topping texture once per effectId
-    if (!this.toppingTexCache.has(effectId)) {
+    if (meta.canvas && !this.toppingTexCache.has(effectId)) {
       this.toppingTexCache.set(effectId, uploadTexture(this.gl, meta.canvas));
     }
 
-    const scaleSpring = createSpring(0.42, 155, 15.5);
+    const scaleSpring = createSpring(0.58, 130, 15.5);
     scaleSpring.target = 1.0;
 
     p.toppings.push({
       effectId,
+      hasCanvas: Boolean(meta.canvas),
       scale: scaleSpring,
       opacity: 0.0,
       removing: false,
       hasSmoke: meta.hasSmoke,
       smokeStyle: meta.smokeStyle,
+      smokeStrength: meta.smokeStrength,
     });
   }
 
-  /**
-   * Returns true if the given screen coordinate hits directly on the currently zoomed plate.
-   */
   public isPointOnFocusedPlate(clientX: number, clientY: number): boolean {
     if (!this.focusedId) return false;
     const p = this.plateMap.get(this.focusedId);
     if (!p || p.screenRadius <= 1) return false;
-    const dist = Math.hypot(clientX - p.screenX, clientY - p.screenY);
-    return dist <= p.screenRadius * 1.06;
+    return Math.hypot(clientX - p.screenX, clientY - p.screenY) <= p.screenRadius * 1.06;
   }
 
   public applyLayout(layout: TableLayoutSpec): void {
@@ -1101,7 +1180,6 @@ export class SufraWebGLEngine {
       p.y = lerpExp(p.y, p.targetY, 11, dt);
       p.radius = lerpExp(p.radius, p.targetRadius, 11, dt);
 
-      // Step rotational spin spring smoothly (wrap seamlessly only when completely at rest)
       stepSpring(p.spin, dt);
       if (p.spin.velocity === 0 && p.spin.value === p.spin.target && Math.abs(p.spin.value) > Math.PI * 4) {
         const wrapped = p.spin.value % (Math.PI * 2);
@@ -1110,13 +1188,23 @@ export class SufraWebGLEngine {
       }
       p.rotation = p.baseRotation + p.spin.value;
 
-      // Step active topping overlay layers (fade + scale in/out)
+      // Smoothly interpolate real-time optical surface parameters (oil sheen, warmth, richness, smoked tint)
+      const opt = p.optical;
+      opt.oilGloss = lerpExp(opt.oilGloss, opt.target.oilGloss, 7.5, dt);
+      opt.oilTintR = lerpExp(opt.oilTintR, opt.target.oilTint[0], 7.5, dt);
+      opt.oilTintG = lerpExp(opt.oilTintG, opt.target.oilTint[1], 7.5, dt);
+      opt.oilTintB = lerpExp(opt.oilTintB, opt.target.oilTint[2], 7.5, dt);
+      opt.warmth = lerpExp(opt.warmth, opt.target.warmth, 7.5, dt);
+      opt.richness = lerpExp(opt.richness, opt.target.richness, 7.5, dt);
+      opt.smokeDarken = lerpExp(opt.smokeDarken, opt.target.smokeDarken, 7.5, dt);
+
+      // Step active soft-feathered topping blend layers
       if (p.toppings.length > 0) {
         for (let i = p.toppings.length - 1; i >= 0; i--) {
           const layer = p.toppings[i];
           stepSpring(layer.scale, dt);
-          layer.opacity = lerpExp(layer.opacity, layer.removing ? 0.0 : 1.0, layer.removing ? 11 : 9, dt);
-          if (layer.removing && layer.opacity < 0.012) {
+          layer.opacity = lerpExp(layer.opacity, layer.removing ? 0.0 : 1.0, layer.removing ? 10 : 7.5, dt);
+          if (layer.removing && layer.opacity < 0.01) {
             p.toppings.splice(i, 1);
           }
         }
@@ -1223,7 +1311,7 @@ export class SufraWebGLEngine {
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // Pass 2: Flatbread, Dish Plates & Synchronized Live Topping Overlays
+    // Pass 2: Flatbread, Dish Plates (with photo-bump optical grading) & Soft Topping Blends
     gl.useProgram(this.quadProg);
     gl.enableVertexAttribArray(this.quadLoc.aPos);
     gl.vertexAttribPointer(this.quadLoc.aPos, 2, gl.FLOAT, false, 0, 0);
@@ -1231,6 +1319,14 @@ export class SufraWebGLEngine {
     gl.uniform2f(this.quadLoc.uTilt, this.tiltX.value, this.tiltY.value);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(this.quadLoc.uTex, 0);
+
+    const setNeutralOpticalUniforms = () => {
+      gl.uniform1f(this.quadLoc.uOilGloss, 0);
+      gl.uniform3f(this.quadLoc.uOilTint, 1, 0.92, 0.65);
+      gl.uniform1f(this.quadLoc.uWarmth, 0);
+      gl.uniform1f(this.quadLoc.uRichness, 0);
+      gl.uniform1f(this.quadLoc.uSmokeDarken, 0);
+    };
 
     const drawQuad = (
       tex: WebGLTexture | null,
@@ -1257,6 +1353,8 @@ export class SufraWebGLEngine {
       gl.uniform1f(this.quadLoc.uIsShadow, isShadow ? 1.0 : 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
     };
+
+    setNeutralOpticalUniforms();
 
     const breadDim = this.focusDim.value * 0.62;
     const breadBlur = this.focusDim.value * 0.55;
@@ -1312,7 +1410,6 @@ export class SufraWebGLEngine {
       return pa - pb;
     });
 
-    // Track smoke/steam emitters to draw cleanly in Pass 3 above the focused plate
     const smokeDraws: { x: number; y: number; z: number; r: number; intensity: number; style: 'charcoal' | 'steam' }[] = [];
 
     for (const p of drawOrder) {
@@ -1323,7 +1420,9 @@ export class SufraWebGLEngine {
       const scaleNorm = p.radius / 0.16;
       const shadowZ = p.isHero ? 0.018 : 0.004;
 
-      // Ambient drop shadow
+      setNeutralOpticalUniforms();
+
+      // Ambient & contact shadows
       drawQuad(
         this.shadowTex,
         p.x + (0.018 + lift * 0.022) * scaleNorm,
@@ -1337,8 +1436,6 @@ export class SufraWebGLEngine {
         0,
         true
       );
-
-      // Contact occlusion shadow
       drawQuad(
         this.contactShadowTex,
         p.x + (0.005 + lift * 0.007) * scaleNorm,
@@ -1353,7 +1450,15 @@ export class SufraWebGLEngine {
         true
       );
 
-      // Main dish plate photograph (rotates cleanly around center with p.rotation)
+      // Apply live optical surface response (real photo-bump oil/ghee sheen, warmth, smoked tone)
+      const opt = p.optical;
+      gl.uniform1f(this.quadLoc.uOilGloss, opt.oilGloss);
+      gl.uniform3f(this.quadLoc.uOilTint, opt.oilTintR, opt.oilTintG, opt.oilTintB);
+      gl.uniform1f(this.quadLoc.uWarmth, opt.warmth);
+      gl.uniform1f(this.quadLoc.uRichness, opt.richness);
+      gl.uniform1f(this.quadLoc.uSmokeDarken, opt.smokeDarken);
+
+      // Main dish photograph rotating seamlessly around center
       drawQuad(
         p.tex,
         p.x,
@@ -1364,43 +1469,48 @@ export class SufraWebGLEngine {
         p.opacity,
         p.dim,
         p.blur,
-        p.hover.value * 0.9 + (isFocused ? 0.65 : 0),
+        p.hover.value * 0.9 + (isFocused ? 0.6 : 0),
         false
       );
 
-      // Live visual add-on / topping overlays locked 1:1 to plate position & rotation
-      for (const layer of p.toppings) {
-        const tTex = this.toppingTexCache.get(layer.effectId) ?? null;
-        const tAlpha = p.opacity * layer.opacity;
-        if (tTex && tAlpha > 0.005) {
-          drawQuad(
-            tTex,
-            p.x,
-            p.y,
-            p.renderZ + 0.003,
-            p.renderRadius * Math.max(0.05, layer.scale.value),
-            p.rotation,
-            tAlpha,
-            p.dim,
-            p.blur,
-            isFocused ? 0.55 : 0.2,
-            false
-          );
-        }
-        if (layer.hasSmoke && tAlpha > 0.01) {
-          smokeDraws.push({
-            x: p.x,
-            y: p.y + p.renderRadius * 0.14,
-            z: p.renderZ + 0.018,
-            r: p.renderRadius * 1.15,
-            intensity: tAlpha * (1 - p.dim * 0.7),
-            style: layer.smokeStyle,
-          });
+      // Soft feathered organic glaze / garnish blend locked 1:1 to plate rotation
+      if (p.toppings.length > 0) {
+        setNeutralOpticalUniforms();
+        for (const layer of p.toppings) {
+          const tAlpha = p.opacity * layer.opacity;
+          if (layer.hasCanvas && tAlpha > 0.005) {
+            const tTex = this.toppingTexCache.get(layer.effectId) ?? null;
+            if (tTex) {
+              drawQuad(
+                tTex,
+                p.x,
+                p.y,
+                p.renderZ + 0.003,
+                p.renderRadius * Math.max(0.05, layer.scale.value),
+                p.rotation,
+                tAlpha,
+                p.dim,
+                p.blur,
+                isFocused ? 0.25 : 0.1,
+                false
+              );
+            }
+          }
+          if (layer.hasSmoke && tAlpha > 0.01) {
+            smokeDraws.push({
+              x: p.x,
+              y: p.y + p.renderRadius * 0.12,
+              z: p.renderZ + 0.018,
+              r: p.renderRadius * 1.12,
+              intensity: tAlpha * layer.smokeStrength * (1 - p.dim * 0.7),
+              style: layer.smokeStyle,
+            });
+          }
         }
       }
     }
 
-    // Pass 3: Animated Rising Charcoal Smoke / Steam Wisps (stays upright while dish spins)
+    // Pass 3: Delicate Airy Rising Charcoal Smoke / Steam Wisps
     if (smokeDraws.length > 0) {
       gl.useProgram(this.steamProg);
       gl.enableVertexAttribArray(this.steamLoc.aPos);
@@ -1413,7 +1523,7 @@ export class SufraWebGLEngine {
         gl.uniform1f(this.steamLoc.uRadius, s.r);
         gl.uniform1f(this.steamLoc.uIntensity, s.intensity);
         if (s.style === 'charcoal') {
-          gl.uniform3f(this.steamLoc.uTint, 0.94, 0.90, 0.84);
+          gl.uniform3f(this.steamLoc.uTint, 0.93, 0.89, 0.82);
         } else {
           gl.uniform3f(this.steamLoc.uTint, 0.98, 0.97, 0.94);
         }

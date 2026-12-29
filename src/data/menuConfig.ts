@@ -58,6 +58,7 @@ export type ToppingEffectId =
   | 'pot-upgrade'
   | 'sesame-ghee'
   | 'tuna-egg'
+  | 'citrus-gloss'
   | 'extra-portion';
 
 export interface DishVisualSpec {
@@ -484,7 +485,7 @@ export const MENU_ITEMS: MenuItem[] = [
     basePrice: 10,
     variants: [
       { id: 'small', label: 'صغير', price: 10, toppingEffect: 'none' },
-      { id: 'large', label: 'كبير', price: 14, toppingEffect: 'extra-portion' },
+      { id: 'large', label: 'كبير', price: 14, toppingEffect: 'citrus-gloss' },
     ],
     visual: {
       kind: 'juice',

@@ -1,22 +1,45 @@
 /**
  * ============================================================================
- *  DATA-DRIVEN LIVE TOPPING / ADD-ON OVERLAY TEXTURES (512x512 Transparent)
- *  Generates realistic, glossy, rim-masked culinary overlays for every
- *  ToppingEffectId defined in src/data/menuConfig.ts.
- *  Strictly masked within the inner plate/bowl radius so overlays rotate
- *  seamlessly with the dish without ever spilling over the vessel rim.
+ *  PHOTOREALISTIC TOPPING & LIGHTING BLEND PROFILES
+ *  Zero cartoon shapes, zero neon rings, zero hard-edged spirals or stickers.
+ *  Every ToppingEffectId combines:
+ *   1. Real-time GLSL optical surface grading & photo-bump specular gloss
+ *      computed directly from the underlying dish photograph's luminance texture.
+ *   2. Softly feathered, blurred organic glaze/garnish canvas blends that merge
+ *      naturally into the real food and rotate 1:1 with the plate.
  * ============================================================================
  */
 
 import type { ToppingEffectId } from '../data/menuConfig';
 
+export interface ToppingOpticalProfile {
+  /** Photo-bump wet liquid specular sheen (0..1) */
+  oilGloss: number;
+  /** RGB tint for specular oil/ghee/honey/chili glaze reflection */
+  oilTint: [number, number, number];
+  /** Warm amber/golden culinary shift inside inner bowl (0..1) */
+  warmth: number;
+  /** Subtle contrast / color saturation depth boost (0..1) */
+  richness: number;
+  /** Gentle roasted/charcoal warm-darkening for smoked dishes (0..1) */
+  smokeDarken: number;
+}
+
 export interface ToppingMetadata {
-  canvas: HTMLCanvasElement;
+  canvas: HTMLCanvasElement | null;
+  optical: ToppingOpticalProfile;
   hasSmoke: boolean;
   smokeStyle: 'charcoal' | 'steam';
-  /** Inner clip radius fraction used during generation */
-  rimScale: number;
+  smokeStrength: number;
 }
+
+export const NEUTRAL_OPTICAL: ToppingOpticalProfile = {
+  oilGloss: 0,
+  oilTint: [1.0, 0.92, 0.65],
+  warmth: 0,
+  richness: 0,
+  smokeDarken: 0,
+};
 
 const toppingCache = new Map<ToppingEffectId, ToppingMetadata>();
 
@@ -30,186 +53,165 @@ function createRng(seed: number): () => number {
   };
 }
 
-/** Draws a glossy liquid swirl ribbon with dark depth edge + bright specular highlight */
-function drawGlossyRibbon(
+/**
+ * Draws an organic soft-feathered translucent glaze pool (no hard borders).
+ */
+function drawSoftPool(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  rot: number,
+  c0: string,
+  c1: string,
+  blurPx = 8
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.filter = `blur(${blurPx}px)`;
+  const maxR = Math.max(rx, ry);
+  const g = ctx.createRadialGradient(-rx * 0.16, -ry * 0.16, maxR * 0.06, 0, 0, maxR);
+  g.addColorStop(0.0, c0);
+  g.addColorStop(0.55, c1);
+  g.addColorStop(1.0, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws thin, broken, naturally hand-drizzled translucent oil/honey/tahini streaks
+ * with soft optical feathering (never geometric spirals).
+ */
+function drawOrganicDrizzleStreaks(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   r: number,
+  rng: () => number,
   opts: {
-    turns: number;
-    startR: number;
-    endR: number;
-    phase: number;
-    width: number;
-    baseColor: string;
-    highlightColor: string;
-    shadowColor: string;
+    count: number;
+    color: string;
+    specColor: string;
+    minWidth: number;
+    maxWidth: number;
+    blurPx: number;
   }
 ): void {
-  const trace = (ox: number, oy: number) => {
-    ctx.beginPath();
-    const steps = 90;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const a = opts.phase + t * Math.PI * 2 * opts.turns;
-      const rad = r * (opts.startR + (opts.endR - opts.startR) * t);
-      const wob = Math.sin(t * 14) * r * 0.018;
-      const x = cx + Math.cos(a) * (rad + wob) + ox;
-      const y = cy + Math.sin(a) * (rad + wob) + oy;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-  };
-
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  ctx.filter = `blur(${opts.blurPx}px)`;
 
-  // Soft contact depth shadow
-  trace(r * 0.01, r * 0.014);
-  ctx.strokeStyle = opts.shadowColor;
-  ctx.lineWidth = opts.width * 1.15;
-  ctx.stroke();
+  for (let i = 0; i < opts.count; i++) {
+    const startA = rng() * Math.PI * 2;
+    const sweep = (0.45 + rng() * 0.85) * (rng() > 0.5 ? 1 : -1);
+    const r0 = r * (0.12 + rng() * 0.42);
+    const r1 = r * (0.28 + rng() * 0.44);
+    const w = opts.minWidth + rng() * (opts.maxWidth - opts.minWidth);
 
-  // Main glossy liquid body
-  trace(0, 0);
-  ctx.strokeStyle = opts.baseColor;
-  ctx.lineWidth = opts.width;
-  ctx.stroke();
+    const trace = (ox: number, oy: number) => {
+      ctx.beginPath();
+      const steps = 18;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const a = startA + sweep * t;
+        const rad = r0 + (r1 - r0) * t + Math.sin(t * Math.PI * 2 + i) * r * 0.04;
+        const x = cx + Math.cos(a) * rad + ox;
+        const y = cy + Math.sin(a) * rad + oy;
+        if (s === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+    };
 
-  // Specular top-left highlight thread
-  trace(-r * 0.008, -r * 0.008);
-  ctx.strokeStyle = opts.highlightColor;
-  ctx.lineWidth = opts.width * 0.34;
-  ctx.stroke();
+    trace(0, 0);
+    ctx.strokeStyle = opts.color;
+    ctx.lineWidth = w;
+    ctx.stroke();
+
+    trace(-1.5, -1.5);
+    ctx.strokeStyle = opts.specColor;
+    ctx.lineWidth = Math.max(1.2, w * 0.28);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
-/** Draws an organic translucent liquid puddle (olive oil or melted ghee) */
-function drawLiquidPool(
+/**
+ * Scatters fine, soft, natural culinary micro-crumb / spice / crushed-nut texture
+ * (1–4px irregular natural flecks with soft shadow, zero cartoon shapes).
+ */
+function scatterFineNaturalGarnish(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  rx: number,
-  ry: number,
-  rot: number,
-  innerColor: string,
-  midColor: string,
-  outerColor: string,
-  specAlpha = 0.62
-): void {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(rot);
-
-  ctx.beginPath();
-  const steps = 64;
-  for (let i = 0; i <= steps; i++) {
-    const a = (i / steps) * Math.PI * 2;
-    const wob = 1 + 0.14 * Math.sin(a * 3 + 0.7) + 0.08 * Math.cos(a * 5 - 1.2);
-    const x = Math.cos(a) * rx * wob;
-    const y = Math.sin(a) * ry * wob;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+  r: number,
+  rng: () => number,
+  opts: {
+    count: number;
+    colors: string[];
+    minRad: number;
+    maxRad: number;
+    spreadMin?: number;
+    spreadMax?: number;
+    alpha?: number;
   }
-  ctx.closePath();
-
-  const grad = ctx.createRadialGradient(-rx * 0.2, -ry * 0.2, rx * 0.08, 0, 0, Math.max(rx, ry) * 1.15);
-  grad.addColorStop(0.0, innerColor);
-  grad.addColorStop(0.58, midColor);
-  grad.addColorStop(1.0, outerColor);
-  ctx.fillStyle = grad;
-  ctx.fill();
-
-  // Crisp glossy specular reflection crescent (overhead lamp from top-left)
-  ctx.fillStyle = `rgba(255, 254, 232, ${specAlpha.toFixed(2)})`;
-  ctx.beginPath();
-  ctx.ellipse(-rx * 0.28, -ry * 0.28, rx * 0.26, ry * 0.11, -0.65, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = `rgba(255, 255, 245, ${(specAlpha * 0.7).toFixed(2)})`;
-  ctx.beginPath();
-  ctx.arc(-rx * 0.42, -ry * 0.12, Math.min(rx, ry) * 0.06, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
-}
-
-/** Draws a curved roasted golden cashew nut */
-function drawCashew(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, angle: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(angle);
-
-  // Soft shadow
-  ctx.strokeStyle = 'rgba(42, 22, 6, 0.36)';
-  ctx.lineWidth = scale * 0.44;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.arc(scale * 0.08, scale * 0.1, scale * 0.52, -Math.PI * 0.72, Math.PI * 0.32);
-  ctx.stroke();
-
-  // Golden roasted cashew body
-  const g = ctx.createLinearGradient(-scale * 0.5, -scale * 0.5, scale * 0.5, scale * 0.5);
-  g.addColorStop(0, '#f8e0a8');
-  g.addColorStop(0.55, '#dfa753');
-  g.addColorStop(1, '#a8651f');
-  ctx.strokeStyle = g;
-  ctx.lineWidth = scale * 0.38;
-  ctx.beginPath();
-  ctx.arc(0, 0, scale * 0.52, -Math.PI * 0.72, Math.PI * 0.32);
-  ctx.stroke();
-
-  // Roasted specular ridge
-  ctx.strokeStyle = 'rgba(255, 248, 224, 0.58)';
-  ctx.lineWidth = scale * 0.11;
-  ctx.beginPath();
-  ctx.arc(-scale * 0.04, -scale * 0.04, scale * 0.52, -Math.PI * 0.62, -Math.PI * 0.05);
-  ctx.stroke();
-  ctx.restore();
-}
-
-/** Draws a sliced fresh chili ring (red or green) with seeds */
-function drawChiliRing(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  rad: number,
-  isRed: boolean
 ): void {
+  const sMin = opts.spreadMin ?? 0.05;
+  const sMax = opts.spreadMax ?? 0.72;
+  const alpha = opts.alpha ?? 0.72;
+
   ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(30, 12, 6, 0.32)';
-  ctx.beginPath();
-  ctx.arc(rad * 0.12, rad * 0.15, rad * 1.05, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.globalAlpha = alpha;
+  ctx.filter = 'blur(0.7px)';
 
-  // Outer flesh ring
-  ctx.fillStyle = isRed ? '#cc1f14' : '#2d8a34';
-  ctx.beginPath();
-  ctx.arc(0, 0, rad, 0, Math.PI * 2);
-  ctx.fill();
+  for (let i = 0; i < opts.count; i++) {
+    const a = rng() * Math.PI * 2;
+    const d = r * (sMin + Math.pow(rng(), 0.7) * (sMax - sMin));
+    const x = cx + Math.cos(a) * d;
+    const y = cy + Math.sin(a) * d;
+    const rx = opts.minRad + rng() * (opts.maxRad - opts.minRad);
+    const ry = rx * (0.48 + rng() * 0.45);
+    const rot = rng() * Math.PI;
+    const col = opts.colors[Math.floor(rng() * opts.colors.length)];
 
-  // Inner pale pith
-  ctx.fillStyle = isRed ? '#f7b29c' : '#cde6b8';
-  ctx.beginPath();
-  ctx.arc(0, 0, rad * 0.62, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Tiny chili seeds
-  ctx.fillStyle = '#f5da78';
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + 0.4;
+    // Subtle ground contact shadow
+    ctx.fillStyle = 'rgba(26, 14, 6, 0.24)';
     ctx.beginPath();
-    ctx.arc(Math.cos(a) * rad * 0.28, Math.sin(a) * rad * 0.28, rad * 0.13, 0, Math.PI * 2);
+    ctx.ellipse(x + 1.2, y + 1.4, rx * 1.05, ry * 1.05, rot, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
 }
 
 /**
- * Generates (and caches) a 512x512 transparent topping overlay canvas for a ToppingEffectId.
+ * Applies a soft radial fade to the canvas alpha so nothing can ever create
+ * a visible circular boundary or rim seam inside the dish.
+ */
+function applySoftRadialFeather(ctx: CanvasRenderingContext2D, size: number, innerFrac: number, outerFrac: number): void {
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  const c = size * 0.5;
+  const g = ctx.createRadialGradient(c, c, c * innerFrac, c, c, c * outerFrac);
+  g.addColorStop(0.0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.68, 'rgba(255,255,255,0.92)');
+  g.addColorStop(1.0, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  ctx.restore();
+}
+
+/**
+ * Returns the photorealistic optical + organic blend profile for a ToppingEffectId.
  */
 export function getToppingOverlay(effectId: ToppingEffectId): ToppingMetadata | null {
   if (effectId === 'none') return null;
@@ -223,554 +225,487 @@ export function getToppingOverlay(effectId: ToppingEffectId): ToppingMetadata | 
   const ctx = canvas.getContext('2d')!;
   const cx = size * 0.5;
   const cy = size * 0.5;
-  const clipR = size * 0.375; // Strictly inside bowl/plate inner rim!
+  const r = size * 0.34; // Well inside inner bowl/plate food area
 
+  let optical: ToppingOpticalProfile = { ...NEUTRAL_OPTICAL };
   let hasSmoke = false;
   let smokeStyle: 'charcoal' | 'steam' = 'charcoal';
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, clipR, 0, Math.PI * 2);
-  ctx.clip();
+  let smokeStrength = 0;
+  let useCanvas = true;
 
   switch (effectId) {
     case 'olive-oil': {
-      const rng = createRng(701);
-      // Golden-green glossy extra-virgin olive oil puddles
-      drawLiquidPool(
+      // Subtle golden-amber extra-virgin olive oil sheen + thin organic drizzle streaks
+      optical = {
+        oilGloss: 0.92,
+        oilTint: [0.96, 0.87, 0.36],
+        warmth: 0.14,
+        richness: 0.1,
+        smokeDarken: 0,
+      };
+      const rng = createRng(901);
+      drawSoftPool(
         ctx,
-        cx - clipR * 0.08,
-        cy + clipR * 0.04,
-        clipR * 0.58,
-        clipR * 0.50,
-        -0.3,
-        'rgba(186, 194, 34, 0.58)',
-        'rgba(146, 166, 20, 0.42)',
-        'rgba(116, 142, 14, 0.0)',
-        0.65
+        cx - r * 0.08,
+        cy + r * 0.05,
+        r * 0.58,
+        r * 0.46,
+        -0.35,
+        'rgba(182, 166, 36, 0.24)',
+        'rgba(156, 148, 28, 0.10)',
+        10
       );
-      drawLiquidPool(
-        ctx,
-        cx + clipR * 0.26,
-        cy - clipR * 0.22,
-        clipR * 0.32,
-        clipR * 0.26,
-        0.6,
-        'rgba(202, 206, 44, 0.52)',
-        'rgba(156, 174, 24, 0.34)',
-        'rgba(120, 144, 16, 0.0)',
-        0.58
-      );
-      // Delicate hand-poured golden-green olive oil ribbon swirl
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 1.75,
-        startR: 0.12,
-        endR: 0.78,
-        phase: 0.4,
-        width: clipR * 0.12,
-        baseColor: 'rgba(182, 192, 32, 0.72)',
-        highlightColor: 'rgba(252, 255, 196, 0.78)',
-        shadowColor: 'rgba(72, 86, 8, 0.26)',
+      drawOrganicDrizzleStreaks(ctx, cx, cy, r, rng, {
+        count: 6,
+        color: 'rgba(196, 180, 46, 0.26)',
+        specColor: 'rgba(255, 250, 212, 0.34)',
+        minWidth: 4,
+        maxWidth: 9,
+        blurPx: 3.5,
       });
-      // Sparkling droplets around the rim
-      for (let i = 0; i < 18; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = clipR * (0.28 + rng() * 0.58);
-        const dr = clipR * (0.028 + rng() * 0.036);
-        drawLiquidPool(
-          ctx,
-          cx + Math.cos(a) * d,
-          cy + Math.sin(a) * d,
-          dr,
-          dr * 0.85,
-          rng() * Math.PI,
-          'rgba(218, 218, 60, 0.74)',
-          'rgba(164, 178, 24, 0.48)',
-          'rgba(130, 150, 16, 0.0)',
-          0.75
-        );
-      }
+      // Soft top-left overhead specular oil kiss
+      drawSoftPool(
+        ctx,
+        cx - r * 0.24,
+        cy - r * 0.22,
+        r * 0.26,
+        r * 0.14,
+        -0.65,
+        'rgba(255, 252, 224, 0.26)',
+        'rgba(255, 246, 194, 0.06)',
+        7
+      );
       break;
     }
 
     case 'ghee': {
-      const rng = createRng(702);
-      // Rich warm amber melted baladi ghee center pool with luminous golden gloss
-      drawLiquidPool(
+      // Warm amber melted baladi ghee puddle with soft edge feathering & subtle specular gloss
+      optical = {
+        oilGloss: 1.0,
+        oilTint: [1.0, 0.80, 0.30],
+        warmth: 0.28,
+        richness: 0.14,
+        smokeDarken: 0,
+      };
+      const rng = createRng(902);
+      drawSoftPool(
         ctx,
         cx,
-        cy,
-        clipR * 0.66,
-        clipR * 0.60,
-        0.25,
-        'rgba(255, 206, 48, 0.72)',
-        'rgba(226, 152, 14, 0.54)',
-        'rgba(196, 114, 6, 0.0)',
-        0.78
+        cy + r * 0.02,
+        r * 0.64,
+        r * 0.54,
+        0.2,
+        'rgba(224, 152, 18, 0.36)',
+        'rgba(198, 124, 12, 0.14)',
+        12
       );
-      drawLiquidPool(
+      drawSoftPool(
         ctx,
-        cx - clipR * 0.22,
-        cy - clipR * 0.14,
-        clipR * 0.34,
-        clipR * 0.28,
-        -0.4,
-        'rgba(255, 224, 96, 0.68)',
-        'rgba(235, 168, 24, 0.42)',
-        'rgba(205, 128, 12, 0.0)',
-        0.72
+        cx - r * 0.18,
+        cy - r * 0.14,
+        r * 0.32,
+        r * 0.22,
+        -0.5,
+        'rgba(255, 228, 128, 0.30)',
+        'rgba(240, 178, 42, 0.08)',
+        9
       );
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 1.45,
-        startR: 0.08,
-        endR: 0.70,
-        phase: 1.1,
-        width: clipR * 0.13,
-        baseColor: 'rgba(244, 182, 26, 0.66)',
-        highlightColor: 'rgba(255, 250, 202, 0.85)',
-        shadowColor: 'rgba(138, 72, 4, 0.24)',
+      drawOrganicDrizzleStreaks(ctx, cx, cy, r, rng, {
+        count: 4,
+        color: 'rgba(232, 164, 24, 0.24)',
+        specColor: 'rgba(255, 248, 206, 0.34)',
+        minWidth: 5,
+        maxWidth: 11,
+        blurPx: 4.5,
       });
-      // Warm melted butter droplets
-      for (let i = 0; i < 14; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = clipR * (0.42 + rng() * 0.42);
-        const dr = clipR * (0.026 + rng() * 0.032);
-        drawLiquidPool(
-          ctx,
-          cx + Math.cos(a) * d,
-          cy + Math.sin(a) * d,
-          dr,
-          dr * 0.9,
-          rng() * Math.PI,
-          'rgba(255, 224, 92, 0.78)',
-          'rgba(228, 158, 18, 0.46)',
-          'rgba(196, 120, 8, 0.0)',
-          0.7
-        );
-      }
       break;
     }
 
     case 'tahini-ghee': {
-      // Warm golden melted ghee base pool + silky ivory tahini spiral ribbon on top
-      drawLiquidPool(
+      // Warm melted ghee sheen + soft feathered creamy tahini wisps
+      optical = {
+        oilGloss: 0.84,
+        oilTint: [1.0, 0.84, 0.38],
+        warmth: 0.20,
+        richness: 0.10,
+        smokeDarken: 0,
+      };
+      const rng = createRng(903);
+      drawSoftPool(
         ctx,
         cx,
         cy,
-        clipR * 0.64,
-        clipR * 0.58,
-        0.2,
-        'rgba(252, 198, 42, 0.64)',
-        'rgba(224, 150, 14, 0.44)',
-        'rgba(190, 110, 6, 0.0)',
-        0.68
+        r * 0.60,
+        r * 0.52,
+        0.15,
+        'rgba(220, 150, 22, 0.28)',
+        'rgba(196, 124, 14, 0.10)',
+        11
       );
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 2.1,
-        startR: 0.08,
-        endR: 0.74,
-        phase: -0.5,
-        width: clipR * 0.125,
-        baseColor: 'rgba(246, 234, 206, 0.92)',
-        highlightColor: 'rgba(255, 253, 246, 0.88)',
-        shadowColor: 'rgba(92, 62, 24, 0.28)',
+      drawOrganicDrizzleStreaks(ctx, cx, cy, r, rng, {
+        count: 5,
+        color: 'rgba(242, 228, 198, 0.44)',
+        specColor: 'rgba(255, 252, 240, 0.42)',
+        minWidth: 6,
+        maxWidth: 13,
+        blurPx: 3.2,
       });
-      // Crimson sumac dusting pinch in center
-      const rng = createRng(703);
-      for (let i = 0; i < 42; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = Math.sqrt(rng()) * clipR * 0.42;
-        ctx.fillStyle = `rgba(146, 24, 34, ${(0.55 + rng() * 0.35).toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, clipR * (0.009 + rng() * 0.011), 0, Math.PI * 2);
-        ctx.fill();
-      }
+      scatterFineNaturalGarnish(ctx, cx, cy, r, rng, {
+        count: 28,
+        colors: ['#8c1e24', '#a62a28'],
+        minRad: 1.2,
+        maxRad: 2.3,
+        spreadMin: 0.02,
+        spreadMax: 0.42,
+        alpha: 0.55,
+      });
       break;
     }
 
     case 'smoked': {
+      // Gentle warm-dark roasted tint + light natural rising charcoal smoke wisps
+      optical = {
+        oilGloss: 0.46,
+        oilTint: [0.96, 0.72, 0.38],
+        warmth: 0.20,
+        richness: 0.16,
+        smokeDarken: 0.18,
+      };
       hasSmoke = true;
       smokeStyle = 'charcoal';
-      const rng = createRng(704);
-      // Warm smoky charcoal-infused oil glaze & subtle charred edge tint
-      const smokeTint = ctx.createRadialGradient(cx, cy, clipR * 0.1, cx, cy, clipR);
-      smokeTint.addColorStop(0.0, 'rgba(138, 66, 18, 0.28)');
-      smokeTint.addColorStop(0.65, 'rgba(72, 34, 12, 0.22)');
-      smokeTint.addColorStop(1.0, 'rgba(32, 16, 8, 0.36)');
-      ctx.fillStyle = smokeTint;
-      ctx.fillRect(0, 0, size, size);
-
-      // Rich smoky amber infused ghee ring
-      drawLiquidPool(
+      smokeStrength = 0.85;
+      const rng = createRng(904);
+      // Very subtle feathered smoky amber warmth in center (zero dark edge rings)
+      drawSoftPool(
         ctx,
         cx,
         cy,
-        clipR * 0.56,
-        clipR * 0.50,
-        0.5,
-        'rgba(224, 134, 24, 0.50)',
-        'rgba(176, 84, 14, 0.34)',
-        'rgba(110, 48, 8, 0.0)',
-        0.56
+        r * 0.68,
+        r * 0.62,
+        0.3,
+        'rgba(128, 62, 16, 0.20)',
+        'rgba(66, 32, 10, 0.08)',
+        16
       );
-      // Tiny smoked spice / charred pepper flecks
-      for (let i = 0; i < 48; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = Math.sqrt(rng()) * clipR * 0.78;
-        ctx.fillStyle = rng() > 0.35 ? 'rgba(36, 18, 8, 0.65)' : 'rgba(178, 42, 18, 0.6)';
-        ctx.beginPath();
-        ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, clipR * (0.008 + rng() * 0.013), 0, Math.PI * 2);
-        ctx.fill();
-      }
+      scatterFineNaturalGarnish(ctx, cx, cy, r, rng, {
+        count: 22,
+        colors: ['rgba(44, 22, 10, 0.7)', 'rgba(92, 36, 14, 0.65)'],
+        minRad: 1.0,
+        maxRad: 2.0,
+        spreadMin: 0.04,
+        spreadMax: 0.58,
+        alpha: 0.42,
+      });
       break;
     }
 
     case 'masoub-fakher': {
-      const rng = createRng(705);
-      // Lush extra snowy-white clotted cream (قشطة) swirl crown
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 2.15,
-        startR: 0.06,
-        endR: 0.64,
-        phase: 0.2,
-        width: clipR * 0.17,
-        baseColor: 'rgba(255, 251, 240, 0.94)',
-        highlightColor: 'rgba(255, 255, 255, 0.95)',
-        shadowColor: 'rgba(118, 82, 34, 0.32)',
+      // Subtle richer cream luminance + golden honey sheen + fine natural toasted almond/date crumb
+      optical = {
+        oilGloss: 0.68,
+        oilTint: [1.0, 0.83, 0.38],
+        warmth: 0.16,
+        richness: 0.14,
+        smokeDarken: 0,
+      };
+      const rng = createRng(905);
+      // Soft creamy glow in center (blends smoothly with existing qishta)
+      drawSoftPool(
+        ctx,
+        cx,
+        cy,
+        r * 0.48,
+        r * 0.44,
+        -0.2,
+        'rgba(255, 250, 236, 0.34)',
+        'rgba(248, 236, 206, 0.12)',
+        11
+      );
+      drawOrganicDrizzleStreaks(ctx, cx, cy, r, rng, {
+        count: 5,
+        color: 'rgba(214, 134, 14, 0.32)',
+        specColor: 'rgba(255, 238, 166, 0.42)',
+        minWidth: 4,
+        maxWidth: 8,
+        blurPx: 3.0,
       });
-      // Glossy golden honey drizzle ribbons over cream
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 1.85,
-        startR: 0.10,
-        endR: 0.76,
-        phase: 1.4,
-        width: clipR * 0.075,
-        baseColor: 'rgba(224, 142, 12, 0.88)',
-        highlightColor: 'rgba(255, 238, 154, 0.9)',
-        shadowColor: 'rgba(112, 54, 4, 0.28)',
+      // Fine natural crushed toasted almond & dark date crumb flecks
+      scatterFineNaturalGarnish(ctx, cx, cy, r, rng, {
+        count: 34,
+        colors: ['#e8d1a4', '#c9a468', '#5e2e12', '#47210b'],
+        minRad: 1.6,
+        maxRad: 3.6,
+        spreadMin: 0.14,
+        spreadMax: 0.68,
+        alpha: 0.66,
       });
-      // Dark glossy diced dates (تمر)
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2 + (rng() - 0.5) * 0.25;
-        const d = clipR * (0.34 + rng() * 0.42);
-        const x = cx + Math.cos(a) * d;
-        const y = cy + Math.sin(a) * d;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(rng() * Math.PI);
-        ctx.fillStyle = 'rgba(30, 12, 4, 0.35)';
-        ctx.beginPath();
-        ctx.roundRect(-clipR * 0.055 + 2, -clipR * 0.036 + 2, clipR * 0.11, clipR * 0.072, clipR * 0.025);
-        ctx.fill();
-        ctx.fillStyle = '#4e240d';
-        ctx.beginPath();
-        ctx.roundRect(-clipR * 0.055, -clipR * 0.036, clipR * 0.11, clipR * 0.072, clipR * 0.025);
-        ctx.fill();
-        ctx.fillStyle = 'rgba(255, 210, 150, 0.28)';
-        ctx.fillRect(-clipR * 0.032, -clipR * 0.022, clipR * 0.055, clipR * 0.016);
-        ctx.restore();
-      }
-      // Crisp toasted sliced almonds (لوز مبشور)
-      for (let i = 0; i < 20; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = clipR * (0.18 + rng() * 0.62);
-        ctx.save();
-        ctx.translate(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
-        ctx.rotate(rng() * Math.PI * 2);
-        ctx.fillStyle = '#f5e4be';
-        ctx.strokeStyle = '#9a622a';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, clipR * 0.068, clipR * 0.032, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
       break;
     }
 
     case 'masoub-deluxe': {
-      const rng = createRng(706);
-      // Generous rich white qishta base swirl
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 2.35,
-        startR: 0.05,
-        endR: 0.72,
-        phase: 0.0,
-        width: clipR * 0.18,
-        baseColor: 'rgba(255, 252, 242, 0.94)',
-        highlightColor: 'rgba(255, 255, 255, 0.96)',
-        shadowColor: 'rgba(110, 74, 28, 0.34)',
+      // Lush golden honey gloss + rich cream depth + fine crushed pistachio & toasted nut dusting
+      optical = {
+        oilGloss: 0.84,
+        oilTint: [1.0, 0.82, 0.34],
+        warmth: 0.22,
+        richness: 0.18,
+        smokeDarken: 0,
+      };
+      const rng = createRng(906);
+      drawSoftPool(
+        ctx,
+        cx,
+        cy,
+        r * 0.56,
+        r * 0.52,
+        0.1,
+        'rgba(255, 250, 234, 0.38)',
+        'rgba(246, 224, 174, 0.14)',
+        12
+      );
+      drawOrganicDrizzleStreaks(ctx, cx, cy, r, rng, {
+        count: 6,
+        color: 'rgba(222, 136, 12, 0.36)',
+        specColor: 'rgba(255, 242, 174, 0.46)',
+        minWidth: 4,
+        maxWidth: 8.5,
+        blurPx: 3.0,
       });
-      // Finely grated golden cheddar strands across outer ring
-      for (let i = 0; i < 65; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = clipR * (0.28 + rng() * 0.56);
-        const x = cx + Math.cos(a) * d;
-        const y = cy + Math.sin(a) * d;
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.rotate(rng() * Math.PI);
-        ctx.fillStyle = rng() > 0.35 ? '#f5b82e' : '#ffd25a';
-        ctx.fillRect(-clipR * 0.055, -clipR * 0.011, clipR * 0.11, clipR * 0.022);
-        ctx.restore();
-      }
-      // Rich shimmering golden honey drizzle
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 2.1,
-        startR: 0.08,
-        endR: 0.78,
-        phase: 1.9,
-        width: clipR * 0.072,
-        baseColor: 'rgba(226, 138, 10, 0.90)',
-        highlightColor: 'rgba(255, 242, 166, 0.94)',
-        shadowColor: 'rgba(116, 52, 4, 0.28)',
+      // Fine natural crushed green pistachio, toasted nut & golden cheddar micro-dusting
+      scatterFineNaturalGarnish(ctx, cx, cy, r, rng, {
+        count: 52,
+        colors: ['#6b9436', '#8ab348', '#d9a44c', '#e8cfa0', '#4f2810'],
+        minRad: 1.4,
+        maxRad: 3.4,
+        spreadMin: 0.08,
+        spreadMax: 0.72,
+        alpha: 0.70,
       });
-      // Roasted whole golden cashews (كاجو محمص) arranged appetizingly
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * Math.PI * 2 + 0.25;
-        const d = clipR * (0.44 + (i % 2) * 0.16);
-        drawCashew(ctx, cx + Math.cos(a) * d, cy + Math.sin(a) * d, clipR * 0.16, a + 0.8);
-      }
-      // Crushed bright green pistachios (فستق حلبي)
-      for (let i = 0; i < 48; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = Math.sqrt(rng()) * clipR * 0.76;
-        ctx.fillStyle = rng() > 0.4 ? '#6da632' : '#96c94b';
-        ctx.beginPath();
-        ctx.ellipse(
-          cx + Math.cos(a) * d,
-          cy + Math.sin(a) * d,
-          clipR * (0.016 + rng() * 0.018),
-          clipR * (0.011 + rng() * 0.012),
-          rng() * Math.PI,
-          0,
-          Math.PI * 2
-        );
-        ctx.fill();
-      }
-      // Black nigella seeds finishing touch
-      for (let i = 0; i < 26; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = Math.sqrt(rng()) * clipR * 0.56;
-        ctx.fillStyle = '#1a1512';
-        ctx.beginPath();
-        ctx.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d, clipR * 0.012, clipR * 0.006, rng() * Math.PI, 0, Math.PI * 2);
-        ctx.fill();
-      }
       break;
     }
 
     case 'melted-cheese':
     case 'extra-cheese': {
       const isDouble = effectId === 'extra-cheese';
-      const rng = createRng(isDouble ? 708 : 707);
-      // Creamy melted white & golden cheddar ribbons draped across the hot dish
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: isDouble ? 2.4 : 1.75,
-        startR: 0.06,
-        endR: isDouble ? 0.78 : 0.68,
-        phase: 0.5,
-        width: clipR * (isDouble ? 0.19 : 0.145),
-        baseColor: 'rgba(255, 246, 206, 0.90)',
-        highlightColor: 'rgba(255, 255, 246, 0.92)',
-        shadowColor: 'rgba(128, 86, 18, 0.28)',
+      optical = {
+        oilGloss: isDouble ? 0.78 : 0.62,
+        oilTint: [1.0, 0.91, 0.58],
+        warmth: isDouble ? 0.18 : 0.12,
+        richness: isDouble ? 0.14 : 0.08,
+        smokeDarken: 0,
+      };
+      const rng = createRng(isDouble ? 908 : 907);
+      // Soft organically melted cream-cheese / cheddar pools blended seamlessly over hot food
+      const poolCount = isDouble ? 5 : 3;
+      for (let i = 0; i < poolCount; i++) {
+        const a = (i / poolCount) * Math.PI * 2 + 0.4;
+        const d = r * (i === 0 ? 0.08 : 0.28 + rng() * 0.18);
+        drawSoftPool(
+          ctx,
+          cx + Math.cos(a) * d,
+          cy + Math.sin(a) * d,
+          r * (0.28 + rng() * 0.16),
+          r * (0.20 + rng() * 0.14),
+          rng() * Math.PI,
+          isDouble ? 'rgba(255, 244, 198, 0.46)' : 'rgba(255, 246, 212, 0.36)',
+          'rgba(246, 212, 118, 0.16)',
+          9
+        );
+      }
+      drawOrganicDrizzleStreaks(ctx, cx, cy, r, rng, {
+        count: isDouble ? 5 : 3,
+        color: 'rgba(255, 246, 210, 0.36)',
+        specColor: 'rgba(255, 255, 245, 0.42)',
+        minWidth: 7,
+        maxWidth: 14,
+        blurPx: 4.5,
       });
-      if (isDouble) {
-        drawGlossyRibbon(ctx, cx, cy, clipR, {
-          turns: 1.65,
-          startR: 0.12,
-          endR: 0.72,
-          phase: 2.3,
-          width: clipR * 0.11,
-          baseColor: 'rgba(248, 198, 58, 0.85)',
-          highlightColor: 'rgba(255, 246, 184, 0.9)',
-          shadowColor: 'rgba(146, 84, 8, 0.26)',
-        });
-      }
-      // Subtle broiled golden cheese spots & micro parsley flecks
-      for (let i = 0; i < (isDouble ? 26 : 16); i++) {
-        const a = rng() * Math.PI * 2;
-        const d = Math.sqrt(rng()) * clipR * 0.68;
-        ctx.fillStyle = rng() > 0.35 ? 'rgba(218, 134, 24, 0.35)' : '#3c8e3a';
-        ctx.beginPath();
-        ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, clipR * (0.014 + rng() * 0.018), 0, Math.PI * 2);
-        ctx.fill();
-      }
       break;
     }
 
     case 'spicy-chili': {
-      const rng = createRng(709);
-      // Glistening fiery red chili oil drizzle & droplets
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 1.55,
-        startR: 0.12,
-        endR: 0.74,
-        phase: 0.8,
-        width: clipR * 0.09,
-        baseColor: 'rgba(208, 34, 16, 0.72)',
-        highlightColor: 'rgba(255, 192, 136, 0.76)',
-        shadowColor: 'rgba(84, 8, 4, 0.28)',
+      // Warm fiery chili-oil glaze & fine crushed red chili flakes (zero circular stickers)
+      optical = {
+        oilGloss: 0.78,
+        oilTint: [1.0, 0.44, 0.18],
+        warmth: 0.24,
+        richness: 0.18,
+        smokeDarken: 0.04,
+      };
+      const rng = createRng(909);
+      drawSoftPool(
+        ctx,
+        cx,
+        cy,
+        r * 0.56,
+        r * 0.48,
+        0.4,
+        'rgba(196, 44, 16, 0.22)',
+        'rgba(164, 28, 10, 0.08)',
+        11
+      );
+      drawOrganicDrizzleStreaks(ctx, cx, cy, r, rng, {
+        count: 4,
+        color: 'rgba(202, 42, 16, 0.24)',
+        specColor: 'rgba(255, 192, 140, 0.30)',
+        minWidth: 4,
+        maxWidth: 8,
+        blurPx: 3.5,
       });
-      // Sliced fresh red & green jalapeño chili rings
-      for (let i = 0; i < 11; i++) {
-        const a = (i / 11) * Math.PI * 2 + (rng() - 0.5) * 0.3;
-        const d = clipR * (0.24 + rng() * 0.48);
-        drawChiliRing(ctx, cx + Math.cos(a) * d, cy + Math.sin(a) * d, clipR * (0.068 + rng() * 0.022), i % 3 !== 0);
-      }
-      // Crushed red chili pepper flakes
-      for (let i = 0; i < 40; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = Math.sqrt(rng()) * clipR * 0.76;
-        ctx.fillStyle = rng() > 0.3 ? '#b5180c' : '#f2c14e';
-        ctx.fillRect(cx + Math.cos(a) * d, cy + Math.sin(a) * d, clipR * 0.022, clipR * 0.014);
-      }
+      scatterFineNaturalGarnish(ctx, cx, cy, r, rng, {
+        count: 42,
+        colors: ['#a81a0e', '#c92a14', '#d97a26', '#2e7029'],
+        minRad: 1.2,
+        maxRad: 2.6,
+        spreadMin: 0.06,
+        spreadMax: 0.68,
+        alpha: 0.64,
+      });
       break;
     }
 
     case 'honey-qishta': {
-      drawLiquidPool(
+      optical = {
+        oilGloss: 0.76,
+        oilTint: [1.0, 0.84, 0.36],
+        warmth: 0.18,
+        richness: 0.12,
+        smokeDarken: 0,
+      };
+      const rng = createRng(910);
+      drawSoftPool(
         ctx,
         cx,
         cy,
-        clipR * 0.42,
-        clipR * 0.38,
-        0.1,
-        'rgba(255, 253, 245, 0.94)',
-        'rgba(248, 238, 214, 0.84)',
-        'rgba(240, 226, 196, 0.0)',
-        0.75
+        r * 0.42,
+        r * 0.38,
+        0,
+        'rgba(255, 250, 236, 0.32)',
+        'rgba(246, 228, 190, 0.10)',
+        10
       );
-      drawGlossyRibbon(ctx, cx, cy, clipR, {
-        turns: 2.0,
-        startR: 0.08,
-        endR: 0.76,
-        phase: 0.9,
-        width: clipR * 0.08,
-        baseColor: 'rgba(232, 148, 12, 0.86)',
-        highlightColor: 'rgba(255, 244, 174, 0.92)',
-        shadowColor: 'rgba(126, 62, 4, 0.25)',
+      drawOrganicDrizzleStreaks(ctx, cx, cy, r, rng, {
+        count: 5,
+        color: 'rgba(222, 140, 14, 0.32)',
+        specColor: 'rgba(255, 242, 174, 0.44)',
+        minWidth: 4,
+        maxWidth: 8,
+        blurPx: 3.2,
       });
       break;
     }
 
     case 'sesame-ghee': {
-      const rng = createRng(711);
-      drawLiquidPool(
+      optical = {
+        oilGloss: 0.72,
+        oilTint: [1.0, 0.84, 0.38],
+        warmth: 0.22,
+        richness: 0.12,
+        smokeDarken: 0,
+      };
+      const rng = createRng(911);
+      drawSoftPool(
         ctx,
         cx,
         cy,
-        clipR * 0.76,
-        clipR * 0.72,
-        0.3,
-        'rgba(252, 202, 54, 0.44)',
-        'rgba(226, 158, 24, 0.26)',
-        'rgba(196, 120, 12, 0.0)',
-        0.52
+        r * 0.64,
+        r * 0.60,
+        0.2,
+        'rgba(232, 168, 34, 0.22)',
+        'rgba(206, 138, 22, 0.08)',
+        12
       );
-      // Generous toasted sesame + nigella seeds
-      for (let i = 0; i < 80; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = Math.sqrt(rng()) * clipR * 0.76;
-        ctx.save();
-        ctx.translate(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
-        ctx.rotate(rng() * Math.PI);
-        ctx.fillStyle = i % 3 === 0 ? '#1b1612' : '#fae8be';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, clipR * 0.024, clipR * 0.011, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
+      scatterFineNaturalGarnish(ctx, cx, cy, r, rng, {
+        count: 46,
+        colors: ['#f4dfae', '#e2c27e', '#1f1914'],
+        minRad: 1.2,
+        maxRad: 2.3,
+        spreadMin: 0.05,
+        spreadMax: 0.68,
+        alpha: 0.68,
+      });
       break;
     }
 
     case 'pot-upgrade': {
+      // Pure warm tea/coffee radiance + airy rising steam wisps (no painted circles/strokes)
+      optical = {
+        oilGloss: 0.35,
+        oilTint: [1.0, 0.90, 0.62],
+        warmth: 0.14,
+        richness: 0.12,
+        smokeDarken: 0,
+      };
       hasSmoke = true;
       smokeStyle = 'steam';
-      const rng = createRng(712);
-      // Delicate saffron threads & warm golden cardamom foam sheen
-      ctx.beginPath();
-      ctx.arc(cx, cy, clipR * 0.54, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(255, 242, 200, 0.44)';
-      ctx.lineWidth = clipR * 0.06;
-      ctx.stroke();
+      smokeStrength = 0.62;
+      useCanvas = false;
+      break;
+    }
 
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2 + rng() * 0.4;
-        const d = clipR * (0.08 + rng() * 0.24);
-        ctx.save();
-        ctx.translate(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
-        ctx.rotate(rng() * Math.PI);
-        ctx.strokeStyle = '#c42414';
-        ctx.lineWidth = clipR * 0.016;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-clipR * 0.06, -clipR * 0.015);
-        ctx.quadraticCurveTo(0, clipR * 0.025, clipR * 0.06, -clipR * 0.01);
-        ctx.stroke();
-        ctx.restore();
-      }
+    case 'citrus-gloss': {
+      // Pure chilled citrus vibrancy & overhead specular reflection (zero solid specks)
+      optical = {
+        oilGloss: 0.72,
+        oilTint: [1.0, 0.90, 0.45],
+        warmth: 0.14,
+        richness: 0.18,
+        smokeDarken: 0,
+      };
+      useCanvas = false;
       break;
     }
 
     case 'savory-filling':
     case 'tuna-egg':
     case 'extra-portion': {
-      const rng = createRng(effectId === 'savory-filling' ? 713 : effectId === 'tuna-egg' ? 714 : 715);
-      // Glossy golden butter/citrus sheen + bright fresh chopped herb & chili-zest garnish ring
-      drawLiquidPool(
+      const rng = createRng(
+        effectId === 'savory-filling' ? 913 : effectId === 'tuna-egg' ? 914 : 915
+      );
+      optical = {
+        oilGloss: 0.56,
+        oilTint: [1.0, 0.88, 0.48],
+        warmth: 0.12,
+        richness: 0.14,
+        smokeDarken: 0,
+      };
+      drawSoftPool(
         ctx,
         cx,
         cy,
-        clipR * 0.58,
-        clipR * 0.52,
-        -0.2,
-        effectId === 'extra-portion' ? 'rgba(255, 214, 72, 0.34)' : 'rgba(240, 198, 62, 0.42)',
-        'rgba(210, 168, 36, 0.20)',
-        'rgba(180, 140, 20, 0.0)',
-        0.55
+        r * 0.54,
+        r * 0.48,
+        -0.25,
+        'rgba(232, 188, 62, 0.16)',
+        'rgba(204, 158, 38, 0.06)',
+        11
       );
-      const herbCount = effectId === 'extra-portion' ? 22 : 34;
-      for (let i = 0; i < herbCount; i++) {
-        const a = rng() * Math.PI * 2;
-        const d = clipR * (0.18 + rng() * 0.58);
-        ctx.save();
-        ctx.translate(cx + Math.cos(a) * d, cy + Math.sin(a) * d);
-        ctx.rotate(rng() * Math.PI);
-        ctx.fillStyle =
+      scatterFineNaturalGarnish(ctx, cx, cy, r, rng, {
+        count: 26,
+        colors:
           effectId === 'extra-portion'
-            ? rng() > 0.5 ? '#ffe066' : '#58a832'
-            : rng() > 0.25 ? '#3b943a' : '#d63a24';
-        ctx.beginPath();
-        ctx.ellipse(0, 0, clipR * (0.032 + rng() * 0.025), clipR * (0.016 + rng() * 0.014), 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-      if (effectId === 'tuna-egg') {
-        // Creamy lemon-mayo / egg drizzle accent
-        drawGlossyRibbon(ctx, cx, cy, clipR, {
-          turns: 1.35,
-          startR: 0.14,
-          endR: 0.66,
-          phase: 0.6,
-          width: clipR * 0.07,
-          baseColor: 'rgba(255, 248, 218, 0.78)',
-          highlightColor: 'rgba(255, 255, 248, 0.85)',
-          shadowColor: 'rgba(110, 82, 24, 0.22)',
-        });
-      }
+            ? ['#598c32', '#c8a632', '#a82c1e']
+            : ['#3b7d34', '#559642', '#b83420'],
+        minRad: 1.2,
+        maxRad: 2.5,
+        spreadMin: 0.08,
+        spreadMax: 0.62,
+        alpha: 0.54,
+      });
       break;
     }
   }
 
-  ctx.restore();
+  if (useCanvas) {
+    applySoftRadialFeather(ctx, size, 0.42, 0.72);
+  }
 
   const meta: ToppingMetadata = {
-    canvas,
+    canvas: useCanvas ? canvas : null,
+    optical,
     hasSmoke,
     smokeStyle,
-    rimScale: 1.0,
+    smokeStrength,
   };
   toppingCache.set(effectId, meta);
   return meta;
