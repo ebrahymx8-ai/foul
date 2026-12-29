@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>فول القرموشي — قائمة الطعام التفاعلية</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=Tajawal:wght@500;700;800&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <!-- Full-bleed WebGL Overhead Table Canvas -->
+  <canvas id="sufra-canvas" aria-label="طاولة السفرة التفاعلية"></canvas>
+
+  <!-- Mobile Scroll Layer (synchronized with WebGL camera Y in portrait mode) -->
+  <div id="mobile-scroll-layer" class="mobile-scroll-layer" aria-hidden="true">
+    <div id="mobile-scroll-spacer" class="mobile-scroll-spacer"></div>
+  </div>
+
+  <!-- Projected Dish Labels Layer (synced 1:1 with WebGL plate screen positions) -->
+  <div id="plate-labels-layer" class="plate-labels-layer" aria-label="الأطباق على الطاولة"></div>
+
+  <!-- Top Navigation Header -->
+  <header id="top-header" class="top-header">
+    <div class="header-right">
+      <button id="brand-home-btn" class="brand-title-btn" type="button" aria-label="العودة للسفرة كاملة">
+        <span id="restaurant-name" class="restaurant-name"></span>
+      </button>
+    </div>
+
+    <div class="header-left">
+      <button id="back-to-table-btn" class="back-pill" type="button" hidden>
+        <svg class="back-pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M8 4.5L13.5 10L8 15.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span id="back-pill-text">السفرة كاملة</span>
+      </button>
+
+      <button id="cart-pill-btn" class="cart-pill" type="button" aria-label="عرض السلة">
+        <span class="cart-pill-dot" aria-hidden="true"></span>
+        <span id="cart-pill-label" class="cart-pill-label">طلبك فاضي</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Mobile Category Strip (placed directly below header on mobile portrait) -->
+  <nav id="mobile-category-bar" class="mobile-category-bar" aria-label="تصنيفات القائمة">
+    <div id="mobile-category-scroll" class="mobile-category-scroll"></div>
+  </nav>
+
+  <!-- Desktop Bottom Sticky Category Filter Bar -->
+  <nav id="desktop-category-bar" class="desktop-category-bar" aria-label="تصنيفات القائمة">
+    <div id="desktop-category-pills" class="desktop-category-pills"></div>
+  </nav>
+
+  <!-- Dish Detail Overlay (Right side on Desktop, Bottom half on Mobile) -->
+  <section id="dish-detail-overlay" class="dish-detail-overlay" aria-hidden="true">
+    <div id="detail-scrim" class="detail-scrim"></div>
+    <div class="detail-content">
+      <div class="detail-header-group">
+        <span id="detail-category-tag" class="detail-category-tag" hidden></span>
+        <h1 id="detail-title" class="detail-title"></h1>
+      </div>
+
+      <div id="detail-price-wrap" class="detail-price-wrap">
+        <span id="detail-price" class="detail-price"></span>
+        <span id="detail-currency" class="detail-currency"></span>
+      </div>
+
+      <div id="detail-variants" class="detail-variants" role="radiogroup" aria-label="الخيارات المتاحة"></div>
+
+      <button id="detail-add-btn" class="detail-add-btn" type="button">
+        <span class="detail-add-label">ضيفه للطلب</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Cart Bottom Sheet Drawer & Confirmation Card -->
+  <div id="cart-backdrop" class="cart-backdrop" aria-hidden="true">
+    <aside id="cart-sheet" class="cart-sheet" role="dialog" aria-modal="true" aria-labelledby="cart-sheet-title">
+      <div class="cart-sheet-handle" aria-hidden="true"></div>
+
+      <div class="cart-sheet-header">
+        <h2 id="cart-sheet-title" class="cart-sheet-title">طلبك</h2>
+        <button id="cart-close-btn" class="cart-close-btn" type="button" aria-label="إغلاق السلة">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div id="cart-items-list" class="cart-items-list"></div>
+
+      <div id="cart-sheet-footer" class="cart-sheet-footer">
+        <div class="cart-total-row">
+          <span class="cart-total-label">المجموع</span>
+          <span id="cart-total-value" class="cart-total-value"></span>
+        </div>
+        <button id="submit-order-btn" class="submit-order-btn" type="button">أرسل الطلب</button>
+      </div>
+    </aside>
+
+    <!-- Order Confirmation Card centered over the Bottom Sheet -->
+    <div id="confirmation-card" class="confirmation-card" role="status" aria-live="polite" aria-hidden="true">
+      <div class="confirm-check-circle" aria-hidden="true">
+        <svg class="confirm-check-svg" viewBox="0 0 56 56" fill="none">
+          <path class="confirm-check-path" d="M15 29.5L24 38.5L41.5 19" stroke="#f7c929" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <h3 class="confirm-title">وصل طلبك للمطبخ</h3>
+      <p class="confirm-subtitle">الاستلام من الفرع</p>
+      <button id="confirm-done-btn" class="confirm-done-btn" type="button">العودة للسفرة</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

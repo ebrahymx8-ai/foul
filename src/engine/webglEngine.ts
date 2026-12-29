@@ -1,0 +1,1033 @@
+/**
+ * ============================================================================
+ *  PURE WEBGL 1.0 OVERHEAD "SUFRA" ENGINE (TypeScript)
+ *  - Custom GLSL procedural green-and-white woven checkered tablecloth shader
+ *  - Custom GLSL textured quad shader for flatbread, shadows & dish plates
+ *  - 3D perspective camera with damped spring physics (zoom, pan, tilt, lift)
+ *  - Exact world-to-screen projection for pixel-locked HTML dish labels
+ * ============================================================================
+ */
+
+import type { DishSlot, ThemeColors } from '../data/menuConfig';
+import { createFlatbreadCanvas, createShadowCanvas } from './textures';
+
+export interface PlateInputDef {
+  id: string;
+  slot: DishSlot;
+  categoryId: string;
+  introDelay: number;
+  canvas: HTMLCanvasElement;
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export interface PlateLayoutPosition {
+  x: number;
+  y: number;
+  radius: number;
+  visible?: boolean;
+}
+
+export interface TableLayoutSpec {
+  isMobile: boolean;
+  baseCamZ: number;
+  breadPos: { x: number; y: number };
+  breadRadius: number;
+  positions: Record<string, PlateLayoutPosition>;
+}
+
+interface SpringState {
+  value: number;
+  target: number;
+  velocity: number;
+  stiffness: number;
+  damping: number;
+}
+
+export interface ProjectedPlate {
+  id: string;
+  slot: DishSlot;
+  categoryId: string;
+  isHero: boolean;
+  introDelay: number;
+  tex: WebGLTexture | null;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  radius: number;
+  targetRadius: number;
+  rotation: number;
+  scale: SpringState;
+  opacity: number;
+  hover: SpringState;
+  dim: number;
+  visibleInLayout: boolean;
+  screenX: number;
+  screenY: number;
+  screenRadius: number;
+  effectiveOpacity: number;
+  renderZ: number;
+  renderRadius: number;
+}
+
+// ----------------------------------------------------------------------------
+// Minimal Column-Major Mat4 Utilities
+// ----------------------------------------------------------------------------
+function mat4Perspective(fovRad: number, aspect: number, near: number, far: number): Float32Array<ArrayBuffer> {
+  const f = 1.0 / Math.tan(fovRad * 0.5);
+  const nf = 1.0 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) * nf, -1,
+    0, 0, 2 * far * near * nf, 0,
+  ]);
+}
+
+function mat4LookAt(
+  ex: number, ey: number, ez: number,
+  tx: number, ty: number, tz: number,
+  ux: number, uy: number, uz: number
+): Float32Array<ArrayBuffer> {
+  let zx = ex - tx;
+  let zy = ey - ty;
+  let zz = ez - tz;
+  let len = Math.hypot(zx, zy, zz) || 1;
+  zx /= len; zy /= len; zz /= len;
+
+  let xx = uy * zz - uz * zy;
+  let xy = uz * zx - ux * zz;
+  let xz = ux * zy - uy * zx;
+  len = Math.hypot(xx, xy, xz) || 1;
+  xx /= len; xy /= len; xz /= len;
+
+  const yx = zy * xz - zz * xy;
+  const yy = zz * xx - zx * xz;
+  const yz = zx * xy - zy * xx;
+
+  return new Float32Array([
+    xx, yx, zx, 0,
+    xy, yy, zy, 0,
+    xz, yz, zz, 0,
+    -(xx * ex + xy * ey + xz * ez),
+    -(yx * ex + yy * ey + yz * ez),
+    -(zx * ex + zy * ey + zz * ez),
+    1,
+  ]);
+}
+
+function mat4Multiply(a: Float32Array<ArrayBuffer>, b: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(16);
+  for (let col = 0; col < 4; col++) {
+    const b0 = b[col * 4 + 0];
+    const b1 = b[col * 4 + 1];
+    const b2 = b[col * 4 + 2];
+    const b3 = b[col * 4 + 3];
+    out[col * 4 + 0] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+    out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+    out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+    out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+  }
+  return out;
+}
+
+function hexToRgbNorm(hex: string | undefined, fallback: [number, number, number]): [number, number, number] {
+  if (!hex) return fallback;
+  const clean = hex.trim().replace('#', '');
+  if (clean.length !== 6) return fallback;
+  const num = parseInt(clean, 16);
+  if (Number.isNaN(num)) return fallback;
+  return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+}
+
+function createSpring(value: number, stiffness = 130, damping = 18): SpringState {
+  return { value, target: value, velocity: 0, stiffness, damping };
+}
+
+function stepSpring(sp: SpringState, dt: number): number {
+  const force = (sp.target - sp.value) * sp.stiffness;
+  const drag = -sp.velocity * sp.damping;
+  sp.velocity += (force + drag) * dt;
+  sp.value += sp.velocity * dt;
+  if (Math.abs(sp.target - sp.value) < 0.0001 && Math.abs(sp.velocity) < 0.0001) {
+    sp.value = sp.target;
+    sp.velocity = 0;
+  }
+  return sp.value;
+}
+
+function lerpExp(current: number, target: number, speed: number, dt: number): number {
+  return current + (target - current) * (1 - Math.exp(-speed * dt));
+}
+
+// ----------------------------------------------------------------------------
+// GLSL Shaders
+// ----------------------------------------------------------------------------
+const CLOTH_VERT = `
+  attribute vec2 aPos;
+  uniform mat4 uViewProj;
+  uniform vec2 uCenter;
+  uniform vec2 uHalfSize;
+  varying vec2 vWorldPos;
+
+  void main() {
+    vec2 worldXY = uCenter + aPos * uHalfSize;
+    vWorldPos = worldXY;
+    gl_Position = uViewProj * vec4(worldXY, 0.0, 1.0);
+  }
+`;
+
+const CLOTH_FRAG = `
+  precision highp float;
+  varying vec2 vWorldPos;
+
+  uniform vec3 uColorDark;
+  uniform vec3 uColorMid;
+  uniform vec3 uColorWhite;
+  uniform float uTileScale;
+  uniform float uDimAmount;
+  uniform vec2 uFocusPos;
+  uniform float uFocusRadius;
+  uniform vec2 uCamCenter;
+
+  float smoothStripe(float coord, float edgeSoft) {
+    float f = fract(coord);
+    float a = smoothstep(0.0, edgeSoft, f);
+    float b = 1.0 - smoothstep(0.5 - edgeSoft, 0.5, f);
+    return a * b;
+  }
+
+  float foldHeight(vec2 p) {
+    float f1 = sin(p.x * 2.1 + p.y * 1.15 + 0.4) * 0.48;
+    float f2 = sin(p.x * -1.35 + p.y * 2.55 - 0.9) * 0.34;
+    float f3 = sin(p.x * 4.4 - p.y * 3.1 + 1.7) * 0.18;
+    return (f1 + f2 + f3) * 0.022;
+  }
+
+  void main() {
+    vec2 p = vWorldPos;
+    float h = foldHeight(p);
+    float eps = 0.025;
+    float hx = foldHeight(p + vec2(eps, 0.0)) - h;
+    float hy = foldHeight(p + vec2(0.0, eps)) - h;
+    vec3 normal = normalize(vec3(-hx * 16.0, -hy * 16.0, 1.0));
+
+    vec2 uv = (p + vec2(hx, hy) * 1.8) * uTileScale;
+
+    float sx = smoothStripe(uv.x, 0.026);
+    float sy = smoothStripe(uv.y, 0.026);
+
+    float thinX = smoothstep(0.71, 0.735, fract(uv.x)) * (1.0 - smoothstep(0.765, 0.79, fract(uv.x)));
+    float thinY = smoothstep(0.71, 0.735, fract(uv.y)) * (1.0 - smoothstep(0.765, 0.79, fract(uv.y)));
+
+    vec3 col = mix(uColorWhite, uColorMid, sx);
+    col = mix(col, mix(uColorMid, uColorDark, sx), sy);
+
+    float accentLine = clamp((thinX + thinY) * 0.5, 0.0, 1.0);
+    col = mix(col, uColorDark * 0.88, accentLine * 0.24);
+
+    float threadX = sin(uv.x * 94.2477) * 0.5 + 0.5;
+    float threadY = sin(uv.y * 94.2477) * 0.5 + 0.5;
+    float twill = sin((uv.x + uv.y) * 125.6637) * 0.5 + 0.5;
+    float weave = mix(threadX, threadY, 0.5) * 0.55 + twill * 0.45;
+    col *= (0.955 + weave * 0.075);
+
+    vec3 lightDir = normalize(vec3(-0.32, 0.36, 0.88));
+    float ndl = clamp(dot(normal, lightDir), 0.0, 1.0);
+    col *= (0.88 + ndl * 0.17);
+
+    vec2 relCam = p - uCamCenter;
+    float distFromCenter = length(relCam * vec2(0.55, 0.85));
+    float vignette = 1.0 - smoothstep(0.45, 1.85, distFromCenter) * 0.34;
+    col *= vignette;
+
+    float warmGlow = exp(-distFromCenter * distFromCenter * 1.1) * 0.045;
+    col += vec3(1.0, 0.96, 0.84) * warmGlow;
+
+    if (uDimAmount > 0.001) {
+      float dFocus = length(p - uFocusPos);
+      float spot = 1.0 - smoothstep(uFocusRadius * 0.75, uFocusRadius * 2.55, dFocus);
+      float dimFactor = mix(1.0, 0.36 + spot * 0.62, uDimAmount);
+      col *= dimFactor;
+    }
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+const QUAD_VERT = `
+  attribute vec2 aPos;
+  uniform mat4 uViewProj;
+  uniform vec3 uWorldPos;
+  uniform float uRadius;
+  uniform float uRotation;
+  varying vec2 vUv;
+
+  void main() {
+    float c = cos(uRotation);
+    float s = sin(uRotation);
+    vec2 rot = vec2(aPos.x * c - aPos.y * s, aPos.x * s + aPos.y * c);
+    vec3 pos = vec3(uWorldPos.xy + rot * uRadius, uWorldPos.z);
+    vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
+    gl_Position = uViewProj * vec4(pos, 1.0);
+  }
+`;
+
+const QUAD_FRAG = `
+  precision highp float;
+  varying vec2 vUv;
+
+  uniform sampler2D uTex;
+  uniform float uOpacity;
+  uniform float uDim;
+  uniform float uHighlight;
+  uniform float uIsShadow;
+
+  void main() {
+    vec4 tex = texture2D(uTex, vUv);
+    if (tex.a * uOpacity < 0.003) discard;
+
+    if (uIsShadow > 0.5) {
+      gl_FragColor = vec4(tex.rgb, tex.a * uOpacity);
+      return;
+    }
+
+    vec3 col = tex.rgb;
+
+    if (uDim > 0.001) {
+      float luma = dot(col, vec3(0.299, 0.587, 0.114));
+      vec3 desaturated = mix(col, vec3(luma), uDim * 0.48);
+      col = desaturated * (1.0 - uDim * 0.52);
+    }
+
+    if (uHighlight > 0.001) {
+      float radial = 1.0 - length((vUv - vec2(0.5)) * 2.0);
+      float rimGlow = smoothstep(0.0, 0.25, radial) * (1.0 - smoothstep(0.18, 0.55, radial));
+      col += vec3(1.0, 0.94, 0.72) * (uHighlight * 0.065 + rimGlow * uHighlight * 0.14);
+    }
+
+    gl_FragColor = vec4(col, tex.a * uOpacity);
+  }
+`;
+
+function compileShader(gl: WebGLRenderingContext, type: number, source: string): WebGLShader {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error('Unable to create WebGL shader');
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(shader);
+    gl.deleteShader(shader);
+    throw new Error('GLSL compile error: ' + log);
+  }
+  return shader;
+}
+
+function createProgram(gl: WebGLRenderingContext, vertSrc: string, fragSrc: string): WebGLProgram {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vertSrc);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fragSrc);
+  const prog = gl.createProgram();
+  if (!prog) throw new Error('Unable to create WebGL program');
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(prog);
+    gl.deleteProgram(prog);
+    throw new Error('GLSL link error: ' + log);
+  }
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  return prog;
+}
+
+function isPowerOfTwo(n: number): boolean {
+  return (n & (n - 1)) === 0;
+}
+
+function uploadTexture(
+  gl: WebGLRenderingContext,
+  source: HTMLCanvasElement | HTMLImageElement,
+  existingTex?: WebGLTexture | null
+): WebGLTexture {
+  const tex = existingTex || gl.createTexture();
+  if (!tex) throw new Error('Unable to create WebGL texture');
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+
+  const w = source instanceof HTMLImageElement ? source.naturalWidth || source.width : source.width;
+  const h = source instanceof HTMLImageElement ? source.naturalHeight || source.height : source.height;
+  if (w > 0 && h > 0 && isPowerOfTwo(w) && isPowerOfTwo(h)) {
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  } else {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  }
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+export class SufraWebGLEngine {
+  public readonly canvas: HTMLCanvasElement;
+  public readonly gl: WebGLRenderingContext;
+  public width = window.innerWidth;
+  public height = window.innerHeight;
+  public dpr = Math.min(window.devicePixelRatio || 1, 2);
+  public readonly fovRad = (38 * Math.PI) / 180;
+
+  public hoveredId: string | null = null;
+  public focusedId: string | null = null;
+  public onIntroHudReady: (() => void) | null = null;
+  public onFrameCallback: ((plates: ProjectedPlate[], engine: SufraWebGLEngine) => void) | null = null;
+
+  private isMobile = false;
+  private baseCamZ = 2.6;
+  private breadPos = { x: 0, y: 0.02 };
+  private breadRadius = 0.56;
+  private mobileScrollY = 0;
+
+  private plates: ProjectedPlate[] = [];
+  private plateMap = new Map<string, ProjectedPlate>();
+  private activeCategoryId = 'all';
+  private pointerNX = 0;
+  private pointerNY = 0;
+
+  private camX = createSpring(0, 115, 19);
+  private camY = createSpring(0.02, 115, 19);
+  private camZoom = createSpring(2.65, 90, 17);
+  private tiltX = createSpring(0, 85, 16);
+  private tiltY = createSpring(0, 85, 16);
+  private focusDim = createSpring(0, 110, 18);
+
+  private focusWorldX = 0;
+  private focusWorldY = 0;
+  private focusWorldRadius = 0.25;
+
+  private introStartTime: number | null = null;
+  private introComplete = false;
+  private introHudShown = false;
+
+  private viewProj: Float32Array<ArrayBuffer> = new Float32Array(16);
+  private rafId: number | null = null;
+  private lastTime = 0;
+
+  private clothProg!: WebGLProgram;
+  private quadProg!: WebGLProgram;
+  private quadBuffer!: WebGLBuffer;
+  private breadTex!: WebGLTexture;
+  private shadowTex!: WebGLTexture;
+  private colDark: [number, number, number];
+  private colMid: [number, number, number];
+  private colWhite: [number, number, number];
+
+  private clothLoc!: {
+    aPos: number;
+    uViewProj: WebGLUniformLocation | null;
+    uCenter: WebGLUniformLocation | null;
+    uHalfSize: WebGLUniformLocation | null;
+    uColorDark: WebGLUniformLocation | null;
+    uColorMid: WebGLUniformLocation | null;
+    uColorWhite: WebGLUniformLocation | null;
+    uTileScale: WebGLUniformLocation | null;
+    uDimAmount: WebGLUniformLocation | null;
+    uFocusPos: WebGLUniformLocation | null;
+    uFocusRadius: WebGLUniformLocation | null;
+    uCamCenter: WebGLUniformLocation | null;
+  };
+
+  private quadLoc!: {
+    aPos: number;
+    uViewProj: WebGLUniformLocation | null;
+    uWorldPos: WebGLUniformLocation | null;
+    uRadius: WebGLUniformLocation | null;
+    uRotation: WebGLUniformLocation | null;
+    uTex: WebGLUniformLocation | null;
+    uOpacity: WebGLUniformLocation | null;
+    uDim: WebGLUniformLocation | null;
+    uHighlight: WebGLUniformLocation | null;
+    uIsShadow: WebGLUniformLocation | null;
+  };
+
+  constructor(canvas: HTMLCanvasElement, themeColors: Partial<ThemeColors>) {
+    this.canvas = canvas;
+    const gl = canvas.getContext('webgl', {
+      alpha: false,
+      antialias: true,
+      depth: false,
+      powerPreference: 'high-performance',
+    });
+    if (!gl) {
+      throw new Error('WebGL is not supported in this browser.');
+    }
+    this.gl = gl;
+
+    this.colDark = hexToRgbNorm(themeColors.tableclothDark, [0.11, 0.42, 0.24]);
+    this.colMid = hexToRgbNorm(themeColors.tableclothMid, [0.31, 0.61, 0.42]);
+    this.colWhite = hexToRgbNorm(themeColors.tableclothWhite, [0.955, 0.948, 0.916]);
+
+    this._initGL();
+  }
+
+  private _initGL(): void {
+    const gl = this.gl;
+    this.clothProg = createProgram(gl, CLOTH_VERT, CLOTH_FRAG);
+    this.quadProg = createProgram(gl, QUAD_VERT, QUAD_FRAG);
+
+    const buf = gl.createBuffer();
+    if (!buf) throw new Error('Unable to create WebGL buffer');
+    this.quadBuffer = buf;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+
+    this.clothLoc = {
+      aPos: gl.getAttribLocation(this.clothProg, 'aPos'),
+      uViewProj: gl.getUniformLocation(this.clothProg, 'uViewProj'),
+      uCenter: gl.getUniformLocation(this.clothProg, 'uCenter'),
+      uHalfSize: gl.getUniformLocation(this.clothProg, 'uHalfSize'),
+      uColorDark: gl.getUniformLocation(this.clothProg, 'uColorDark'),
+      uColorMid: gl.getUniformLocation(this.clothProg, 'uColorMid'),
+      uColorWhite: gl.getUniformLocation(this.clothProg, 'uColorWhite'),
+      uTileScale: gl.getUniformLocation(this.clothProg, 'uTileScale'),
+      uDimAmount: gl.getUniformLocation(this.clothProg, 'uDimAmount'),
+      uFocusPos: gl.getUniformLocation(this.clothProg, 'uFocusPos'),
+      uFocusRadius: gl.getUniformLocation(this.clothProg, 'uFocusRadius'),
+      uCamCenter: gl.getUniformLocation(this.clothProg, 'uCamCenter'),
+    };
+
+    this.quadLoc = {
+      aPos: gl.getAttribLocation(this.quadProg, 'aPos'),
+      uViewProj: gl.getUniformLocation(this.quadProg, 'uViewProj'),
+      uWorldPos: gl.getUniformLocation(this.quadProg, 'uWorldPos'),
+      uRadius: gl.getUniformLocation(this.quadProg, 'uRadius'),
+      uRotation: gl.getUniformLocation(this.quadProg, 'uRotation'),
+      uTex: gl.getUniformLocation(this.quadProg, 'uTex'),
+      uOpacity: gl.getUniformLocation(this.quadProg, 'uOpacity'),
+      uDim: gl.getUniformLocation(this.quadProg, 'uDim'),
+      uHighlight: gl.getUniformLocation(this.quadProg, 'uHighlight'),
+      uIsShadow: gl.getUniformLocation(this.quadProg, 'uIsShadow'),
+    };
+
+    this.breadTex = uploadTexture(gl, createFlatbreadCanvas(1024));
+    this.shadowTex = uploadTexture(gl, createShadowCanvas(256));
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    this.resize();
+  }
+
+  public resize(): void {
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.max(1, Math.round(this.width * this.dpr));
+    const ph = Math.max(1, Math.round(this.height * this.dpr));
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+    }
+    this.gl.viewport(0, 0, pw, ph);
+  }
+
+  public setPlates(plateDefs: PlateInputDef[]): void {
+    const gl = this.gl;
+    for (const old of this.plates) {
+      if (old.tex) gl.deleteTexture(old.tex);
+    }
+
+    this.plates = plateDefs.map((def, idx) => ({
+      id: def.id,
+      slot: def.slot,
+      categoryId: def.categoryId,
+      isHero: def.slot === 'hero',
+      introDelay: def.introDelay,
+      tex: uploadTexture(gl, def.canvas),
+      x: def.x,
+      y: def.y,
+      targetX: def.x,
+      targetY: def.y,
+      radius: def.radius,
+      targetRadius: def.radius,
+      rotation: (((idx * 1.618) % 1) - 0.5) * 0.14,
+      scale: createSpring(0.0, 145, 16),
+      opacity: 0.0,
+      hover: createSpring(0.0, 210, 20),
+      dim: 0.0,
+      visibleInLayout: true,
+      screenX: 0,
+      screenY: 0,
+      screenRadius: 0,
+      effectiveOpacity: 0,
+      renderZ: 0.02,
+      renderRadius: def.radius,
+    }));
+
+    this.plateMap.clear();
+    for (const p of this.plates) {
+      this.plateMap.set(p.id, p);
+    }
+  }
+
+  public updatePlateTexture(id: string, source: HTMLCanvasElement | HTMLImageElement): void {
+    const p = this.plateMap.get(id);
+    if (!p) return;
+    p.tex = uploadTexture(this.gl, source, p.tex);
+  }
+
+  public applyLayout(layout: TableLayoutSpec): void {
+    this.isMobile = layout.isMobile;
+    this.baseCamZ = layout.baseCamZ;
+    this.breadPos = layout.breadPos;
+    this.breadRadius = layout.breadRadius;
+
+    for (const p of this.plates) {
+      const pos = layout.positions[p.id];
+      if (pos) {
+        p.targetX = pos.x;
+        p.targetY = pos.y;
+        p.targetRadius = pos.radius;
+        p.visibleInLayout = pos.visible !== false;
+        if (!this.introStartTime) {
+          p.x = pos.x;
+          p.y = pos.y;
+          p.radius = pos.radius;
+        }
+      }
+    }
+
+    if (!this.focusedId && this.introComplete) {
+      this.camX.target = this.breadPos.x;
+      this.camY.target = this.isMobile ? -this.mobileScrollY : 0.0;
+      this.camZoom.target = 1.0;
+    } else if (this.focusedId) {
+      this._updateFocusCameraTargets();
+    }
+  }
+
+  public setMobileScrollY(worldScrollOffset: number): void {
+    this.mobileScrollY = worldScrollOffset;
+    if (this.isMobile && !this.focusedId && this.introComplete) {
+      this.camY.target = -this.mobileScrollY;
+    }
+  }
+
+  public startIntro(): void {
+    this.introStartTime = performance.now() * 0.001;
+    this.introComplete = false;
+    this.introHudShown = false;
+
+    const startZoom = this.isMobile ? 2.05 : 2.55;
+    this.camX.value = this.breadPos.x;
+    this.camX.target = this.breadPos.x;
+    this.camX.velocity = 0;
+
+    this.camY.value = this.breadPos.y;
+    this.camY.target = this.breadPos.y;
+    this.camY.velocity = 0;
+
+    this.camZoom.value = startZoom;
+    this.camZoom.target = startZoom;
+    this.camZoom.velocity = 0;
+
+    for (const p of this.plates) {
+      p.scale.value = 0.0;
+      p.scale.target = 0.0;
+      p.scale.velocity = 0;
+      p.opacity = 0.0;
+    }
+  }
+
+  public setHoverPlate(id: string | null): void {
+    this.hoveredId = id;
+  }
+
+  public setPointerParallax(nx: number, ny: number): void {
+    this.pointerNX = nx;
+    this.pointerNY = ny;
+  }
+
+  public setCategoryFilter(categoryId: string): void {
+    this.activeCategoryId = categoryId || 'all';
+  }
+
+  public setFocusedPlate(id: string | null): void {
+    this.focusedId = id || null;
+    if (this.focusedId) {
+      this.introComplete = true;
+      if (!this.introHudShown) {
+        this.introHudShown = true;
+        if (this.onIntroHudReady) this.onIntroHudReady();
+      }
+      this._updateFocusCameraTargets();
+      this.focusDim.target = 1.0;
+    } else {
+      this.focusDim.target = 0.0;
+      this.camX.target = this.breadPos.x;
+      this.camY.target = this.isMobile ? -this.mobileScrollY : 0.0;
+      this.camZoom.target = 1.0;
+    }
+  }
+
+  private _updateFocusCameraTargets(): void {
+    if (!this.focusedId) return;
+    const p = this.plateMap.get(this.focusedId);
+    if (!p) return;
+
+    const aspect = this.width / Math.max(1, this.height);
+    const targetScreenDiameterFrac = this.isMobile ? 0.44 : 0.46;
+    const desiredWorldHalfH = p.targetRadius / (targetScreenDiameterFrac * 0.5);
+    const desiredEyeZ = desiredWorldHalfH / Math.tan(this.fovRad * 0.5);
+    const targetZoom = Math.min(4.6, Math.max(1.85, this.baseCamZ / desiredEyeZ));
+
+    const visibleHalfH = (this.baseCamZ / targetZoom) * Math.tan(this.fovRad * 0.5);
+    const visibleHalfW = visibleHalfH * aspect;
+
+    if (this.isMobile) {
+      this.camX.target = p.targetX;
+      this.camY.target = p.targetY - visibleHalfH * 0.36;
+    } else {
+      this.camX.target = p.targetX + visibleHalfW * 0.38;
+      this.camY.target = p.targetY;
+    }
+
+    this.camZoom.target = targetZoom;
+    this.focusWorldX = p.targetX;
+    this.focusWorldY = p.targetY;
+    this.focusWorldRadius = p.targetRadius * 1.35;
+  }
+
+  public projectWorldToScreen(wx: number, wy: number, wz: number): { x: number; y: number; visible: boolean } {
+    const m = this.viewProj;
+    const cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
+    const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
+    const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+    if (cw <= 0.0001) {
+      return { x: -9999, y: -9999, visible: false };
+    }
+    const ndcX = cx / cw;
+    const ndcY = cy / cw;
+    return {
+      x: (ndcX * 0.5 + 0.5) * this.width,
+      y: (0.5 - ndcY * 0.5) * this.height,
+      visible: ndcX > -1.4 && ndcX < 1.4 && ndcY > -1.4 && ndcY < 1.4,
+    };
+  }
+
+  public hitTest(clientX: number, clientY: number): string | null {
+    let best: string | null = null;
+    let bestDist = Infinity;
+    for (const p of this.plates) {
+      if (!p.visibleInLayout || p.effectiveOpacity < 0.15) continue;
+      const dx = clientX - p.screenX;
+      const dy = clientY - p.screenY;
+      const dist = Math.hypot(dx, dy);
+      const hitR = p.screenRadius * 1.06;
+      if (dist <= hitR && dist < bestDist) {
+        bestDist = dist;
+        best = p.id;
+        continue;
+      }
+      if (
+        this.isMobile &&
+        dy > p.screenRadius * 0.6 &&
+        dy <= p.screenRadius + 38 &&
+        Math.abs(dx) <= Math.max(p.screenRadius * 1.15, 58)
+      ) {
+        const labelDist = Math.hypot(dx, dy - (p.screenRadius + 14));
+        if (labelDist < bestDist) {
+          bestDist = labelDist;
+          best = p.id;
+        }
+      }
+    }
+    return best;
+  }
+
+  public start(): void {
+    this.lastTime = performance.now() * 0.001;
+    const loop = (nowMs: number) => {
+      this.rafId = requestAnimationFrame(loop);
+      const now = nowMs * 0.001;
+      const dt = Math.min(0.05, Math.max(0.001, now - this.lastTime));
+      this.lastTime = now;
+      this._update(now, dt);
+      this._render();
+      if (this.onFrameCallback) {
+        this.onFrameCallback(this.plates, this);
+      }
+    };
+    this.rafId = requestAnimationFrame(loop);
+  }
+
+  public stop(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  private _update(now: number, dt: number): void {
+    if (this.introStartTime !== null && !this.introComplete) {
+      const t = now - this.introStartTime;
+      if (t >= 0.14) {
+        this.camZoom.target = 1.0;
+        this.camX.target = this.breadPos.x;
+        this.camY.target = this.isMobile ? -this.mobileScrollY : 0.0;
+      }
+      if (t >= 1.15 && !this.introHudShown) {
+        this.introHudShown = true;
+        if (this.onIntroHudReady) this.onIntroHudReady();
+      }
+      if (t >= 2.05) {
+        this.introComplete = true;
+      }
+    }
+
+    if (this.focusedId) {
+      if (this.isMobile) {
+        this.tiltX.target = 0.04;
+        this.tiltY.target = -0.34;
+      } else {
+        this.tiltX.target = -0.32 + this.pointerNX * 0.06;
+        this.tiltY.target = -0.22 + this.pointerNY * 0.06;
+      }
+    } else {
+      this.tiltX.target = this.isMobile ? 0 : this.pointerNX * 0.11;
+      this.tiltY.target = this.isMobile ? -0.05 : -0.04 + this.pointerNY * 0.09;
+    }
+
+    stepSpring(this.camX, dt);
+    stepSpring(this.camY, dt);
+    stepSpring(this.camZoom, dt);
+    stepSpring(this.tiltX, dt);
+    stepSpring(this.tiltY, dt);
+    stepSpring(this.focusDim, dt);
+
+    const aspect = this.width / Math.max(1, this.height);
+    const eyeZ = Math.max(0.35, this.baseCamZ / Math.max(0.4, this.camZoom.value));
+    const tx = this.camX.value;
+    const ty = this.camY.value;
+    const ex = tx + this.tiltX.value * eyeZ * 0.24;
+    const ey = ty + this.tiltY.value * eyeZ * 0.24;
+
+    const proj = mat4Perspective(this.fovRad, aspect, 0.05, 30.0);
+    const view = mat4LookAt(ex, ey, eyeZ, tx, ty, 0.0, 0, 1, 0);
+    this.viewProj = mat4Multiply(proj, view);
+
+    const introElapsed = this.introStartTime !== null ? now - this.introStartTime : 99;
+    const hasFocus = Boolean(this.focusedId);
+
+    for (const p of this.plates) {
+      p.x = lerpExp(p.x, p.targetX, 11, dt);
+      p.y = lerpExp(p.y, p.targetY, 11, dt);
+      p.radius = lerpExp(p.radius, p.targetRadius, 11, dt);
+
+      const isFocused = this.focusedId === p.id;
+      const isHovered = this.hoveredId === p.id && !hasFocus;
+      const matchesCat =
+        this.activeCategoryId === 'all' || p.categoryId === this.activeCategoryId;
+
+      const unlocked = this.introComplete || introElapsed >= p.introDelay;
+
+      let targetScale = 0.0;
+      let targetOpacity = 0.0;
+      let targetDim = 0.0;
+
+      if (unlocked && p.visibleInLayout) {
+        targetScale = 1.0;
+        targetOpacity = 1.0;
+
+        if (hasFocus) {
+          if (isFocused) {
+            targetScale = 1.04;
+            targetOpacity = 1.0;
+            targetDim = 0.0;
+          } else {
+            targetScale = 0.94;
+            targetOpacity = 0.55;
+            targetDim = 0.85;
+          }
+        } else {
+          if (!matchesCat) {
+            targetScale = 0.91;
+            targetOpacity = 0.34;
+            targetDim = 0.78;
+          } else if (this.activeCategoryId !== 'all') {
+            targetScale = 1.035;
+            targetOpacity = 1.0;
+            targetDim = 0.0;
+          }
+        }
+      }
+
+      p.scale.target = targetScale;
+      stepSpring(p.scale, dt);
+
+      p.hover.target = isHovered ? 1.0 : 0.0;
+      stepSpring(p.hover, dt);
+
+      p.opacity = lerpExp(p.opacity, targetOpacity, 9.5, dt);
+      p.dim = lerpExp(p.dim, targetDim, 9.5, dt);
+      p.effectiveOpacity = p.opacity;
+
+      const hoverLift = p.hover.value * 0.032 + (isFocused ? 0.028 : 0.0);
+      const baseZ = p.isHero ? 0.038 : 0.02;
+      const z = baseZ + hoverLift;
+      const finalScale = Math.max(0.001, p.scale.value * (1 + p.hover.value * 0.065));
+      const finalR = p.radius * finalScale;
+
+      p.renderZ = z;
+      p.renderRadius = finalR;
+
+      const centerProj = this.projectWorldToScreen(p.x, p.y, z);
+      const edgeProj = this.projectWorldToScreen(p.x + finalR, p.y, z);
+      p.screenX = centerProj.x;
+      p.screenY = centerProj.y;
+      p.screenRadius = Math.abs(edgeProj.x - centerProj.x);
+    }
+  }
+
+  private _render(): void {
+    const gl = this.gl;
+    gl.clearColor(0.07, 0.2, 0.12, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
+
+    // Pass 1: Procedural Checkered Tablecloth
+    gl.useProgram(this.clothProg);
+    gl.enableVertexAttribArray(this.clothLoc.aPos);
+    gl.vertexAttribPointer(this.clothLoc.aPos, 2, gl.FLOAT, false, 0, 0);
+
+    gl.uniformMatrix4fv(this.clothLoc.uViewProj, false, this.viewProj);
+    gl.uniform2f(this.clothLoc.uCenter, this.camX.value, this.camY.value);
+    gl.uniform2f(this.clothLoc.uHalfSize, 9.5, 9.5);
+    gl.uniform3fv(this.clothLoc.uColorDark, this.colDark);
+    gl.uniform3fv(this.clothLoc.uColorMid, this.colMid);
+    gl.uniform3fv(this.clothLoc.uColorWhite, this.colWhite);
+    gl.uniform1f(this.clothLoc.uTileScale, this.isMobile ? 4.4 : 4.8);
+    gl.uniform1f(this.clothLoc.uDimAmount, this.focusDim.value);
+    gl.uniform2f(this.clothLoc.uFocusPos, this.focusWorldX, this.focusWorldY);
+    gl.uniform1f(this.clothLoc.uFocusRadius, this.focusWorldRadius);
+    gl.uniform2f(this.clothLoc.uCamCenter, this.camX.value, this.camY.value);
+
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // Pass 2: Flatbread & Dish Plates
+    gl.useProgram(this.quadProg);
+    gl.enableVertexAttribArray(this.quadLoc.aPos);
+    gl.vertexAttribPointer(this.quadLoc.aPos, 2, gl.FLOAT, false, 0, 0);
+    gl.uniformMatrix4fv(this.quadLoc.uViewProj, false, this.viewProj);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(this.quadLoc.uTex, 0);
+
+    const drawQuad = (
+      tex: WebGLTexture | null,
+      wx: number,
+      wy: number,
+      wz: number,
+      radius: number,
+      rot: number,
+      opacity: number,
+      dim: number,
+      highlight: number,
+      isShadow: boolean
+    ) => {
+      if (!tex || opacity <= 0.004 || radius <= 0.0005) return;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.uniform3f(this.quadLoc.uWorldPos, wx, wy, wz);
+      gl.uniform1f(this.quadLoc.uRadius, radius);
+      gl.uniform1f(this.quadLoc.uRotation, rot);
+      gl.uniform1f(this.quadLoc.uOpacity, opacity);
+      gl.uniform1f(this.quadLoc.uDim, dim);
+      gl.uniform1f(this.quadLoc.uHighlight, highlight);
+      gl.uniform1f(this.quadLoc.uIsShadow, isShadow ? 1.0 : 0.0);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
+
+    const breadDim = this.focusDim.value * 0.62;
+    drawQuad(
+      this.shadowTex,
+      this.breadPos.x + 0.022,
+      this.breadPos.y - 0.028,
+      0.003,
+      this.breadRadius * 1.12,
+      0,
+      0.84 * (1 - this.focusDim.value * 0.35),
+      0,
+      0,
+      true
+    );
+    drawQuad(
+      this.breadTex,
+      this.breadPos.x,
+      this.breadPos.y,
+      0.014,
+      this.breadRadius,
+      0.08,
+      1.0,
+      breadDim,
+      0,
+      false
+    );
+
+    const drawOrder = this.plates.slice().sort((a, b) => {
+      const pa =
+        (a.id === this.focusedId ? 100 : 0) +
+        (a.id === this.hoveredId ? 50 : 0) +
+        (a.isHero ? 10 : 0);
+      const pb =
+        (b.id === this.focusedId ? 100 : 0) +
+        (b.id === this.hoveredId ? 50 : 0) +
+        (b.isHero ? 10 : 0);
+      return pa - pb;
+    });
+
+    for (const p of drawOrder) {
+      if (p.opacity <= 0.004 || p.renderRadius <= 0.001) continue;
+
+      const isFocused = p.id === this.focusedId;
+      const lift = p.hover.value + (isFocused ? 0.85 : 0.0);
+
+      const shadowOffsetX = (0.016 + lift * 0.016) * (p.radius / 0.16);
+      const shadowOffsetY = -(0.022 + lift * 0.02) * (p.radius / 0.16);
+      const shadowRadius = p.renderRadius * (1.16 + lift * 0.08);
+      const shadowZ = p.isHero ? 0.018 : 0.004;
+      const shadowAlpha = p.opacity * (0.76 - lift * 0.14) * (1 - p.dim * 0.45);
+
+      drawQuad(
+        this.shadowTex,
+        p.x + shadowOffsetX,
+        p.y + shadowOffsetY,
+        shadowZ,
+        shadowRadius,
+        0,
+        shadowAlpha,
+        0,
+        0,
+        true
+      );
+
+      drawQuad(
+        p.tex,
+        p.x,
+        p.y,
+        p.renderZ,
+        p.renderRadius,
+        p.rotation,
+        p.opacity,
+        p.dim,
+        p.hover.value * 0.85 + (isFocused ? 0.4 : 0),
+        false
+      );
+    }
+  }
+}
