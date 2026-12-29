@@ -2,7 +2,8 @@
  * ============================================================================
  *  SUFRA MENU CONFIGURATION — فول القرموشي
  *  Single source of truth for restaurant branding, scene photography assets,
- *  categories, dishes, pricing, variants, and fallback visual descriptors.
+ *  categories, dishes, pricing, variants, live visual topping effects, and
+ *  fallback visual descriptors.
  *  All UI & WebGL components read purely from these exports.
  * ============================================================================
  */
@@ -41,6 +42,24 @@ export type DishRenderKind =
   | 'sauce-tahini'
   | 'greens-pickles';
 
+export type ToppingEffectId =
+  | 'none'
+  | 'olive-oil'
+  | 'ghee'
+  | 'tahini-ghee'
+  | 'smoked'
+  | 'masoub-fakher'
+  | 'masoub-deluxe'
+  | 'melted-cheese'
+  | 'extra-cheese'
+  | 'spicy-chili'
+  | 'savory-filling'
+  | 'honey-qishta'
+  | 'pot-upgrade'
+  | 'sesame-ghee'
+  | 'tuna-egg'
+  | 'extra-portion';
+
 export interface DishVisualSpec {
   kind: DishRenderKind;
   vessel: DishVessel;
@@ -54,6 +73,8 @@ export interface DishVariant {
   id: string;
   label: string;
   price: number;
+  /** Visual topping/add-on animated live onto the plate in Dish Detail view */
+  toppingEffect?: ToppingEffectId;
 }
 
 export interface MenuItem {
@@ -139,10 +160,10 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'hero',
     basePrice: 10,
     variants: [
-      { id: 'sada', label: 'عادي', price: 10 },
-      { id: 'olive-oil', label: 'زيت زيتون', price: 12 },
-      { id: 'ghee', label: 'سمن', price: 13 },
-      { id: 'mubakhar', label: 'مبخر', price: 15 },
+      { id: 'sada', label: 'عادي', price: 10, toppingEffect: 'none' },
+      { id: 'olive-oil', label: 'زيت زيتون', price: 12, toppingEffect: 'olive-oil' },
+      { id: 'ghee', label: 'سمن', price: 13, toppingEffect: 'ghee' },
+      { id: 'mubakhar', label: 'مبخر', price: 15, toppingEffect: 'smoked' },
     ],
     visual: {
       kind: 'foul',
@@ -162,10 +183,11 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'hero',
     basePrice: 11,
     variants: [
-      { id: 'olive-oil', label: 'زيت زيتون', price: 11 },
-      { id: 'ghee', label: 'سمن', price: 13 },
-      { id: 'tahini-ghee', label: 'سمن وطحينة', price: 14 },
-      { id: 'mubakhar', label: 'مبخر', price: 16 },
+      { id: 'regular', label: 'عادي', price: 11, toppingEffect: 'none' },
+      { id: 'olive-oil', label: 'زيت زيتون', price: 12, toppingEffect: 'olive-oil' },
+      { id: 'ghee', label: 'سمن', price: 13, toppingEffect: 'ghee' },
+      { id: 'tahini-ghee', label: 'سمن وطحينة', price: 14, toppingEffect: 'tahini-ghee' },
+      { id: 'mubakhar', label: 'مبخر', price: 16, toppingEffect: 'smoked' },
     ],
     visual: {
       kind: 'foul',
@@ -185,9 +207,10 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'hero',
     basePrice: 10,
     variants: [
-      { id: 'olive-oil', label: 'زيت زيتون', price: 10 },
-      { id: 'ghee', label: 'سمن', price: 12 },
-      { id: 'mubakhar', label: 'مبخر', price: 14 },
+      { id: 'regular', label: 'عادي', price: 10, toppingEffect: 'none' },
+      { id: 'olive-oil', label: 'زيت زيتون', price: 11, toppingEffect: 'olive-oil' },
+      { id: 'ghee', label: 'سمن', price: 12, toppingEffect: 'ghee' },
+      { id: 'mubakhar', label: 'مبخر', price: 14, toppingEffect: 'smoked' },
     ],
     visual: {
       kind: 'lentils',
@@ -207,9 +230,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'hero',
     basePrice: 16,
     variants: [
-      { id: 'qishta-honey', label: 'قشطة وعسل', price: 16 },
-      { id: 'fakher', label: 'فاخر', price: 20 },
-      { id: 'deluxe', label: 'ديلوكس', price: 24 },
+      { id: 'qishta-honey', label: 'قشطة وعسل', price: 16, toppingEffect: 'none' },
+      { id: 'fakher', label: 'فاخر', price: 20, toppingEffect: 'masoub-fakher' },
+      { id: 'deluxe', label: 'ديلوكس', price: 24, toppingEffect: 'masoub-deluxe' },
     ],
     visual: {
       kind: 'masoub',
@@ -233,9 +256,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'innerRight',
     basePrice: 18,
     variants: [
-      { id: 'qishta-honey', label: 'قشطة وعسل', price: 18 },
-      { id: 'fakher', label: 'فاخر', price: 22 },
-      { id: 'deluxe', label: 'ديلوكس', price: 26 },
+      { id: 'qishta-honey', label: 'قشطة وعسل', price: 18, toppingEffect: 'none' },
+      { id: 'fakher', label: 'فاخر', price: 22, toppingEffect: 'masoub-fakher' },
+      { id: 'deluxe', label: 'ديلوكس', price: 26, toppingEffect: 'masoub-deluxe' },
     ],
     visual: {
       kind: 'areekah',
@@ -255,9 +278,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'innerRight',
     basePrice: 22,
     variants: [
-      { id: 'regular', label: 'عادي', price: 22 },
-      { id: 'cheese', label: 'بالجبن', price: 26 },
-      { id: 'spicy', label: 'حار', price: 23 },
+      { id: 'regular', label: 'عادي', price: 22, toppingEffect: 'none' },
+      { id: 'cheese', label: 'بالجبن', price: 26, toppingEffect: 'melted-cheese' },
+      { id: 'spicy', label: 'حار', price: 23, toppingEffect: 'spicy-chili' },
     ],
     visual: {
       kind: 'kebdah',
@@ -277,9 +300,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'innerRight',
     basePrice: 12,
     variants: [
-      { id: 'regular', label: 'عادي', price: 12 },
-      { id: 'cheese', label: 'بالجبن', price: 15 },
-      { id: 'spicy', label: 'حار', price: 13 },
+      { id: 'regular', label: 'عادي', price: 12, toppingEffect: 'none' },
+      { id: 'cheese', label: 'بالجبن', price: 15, toppingEffect: 'melted-cheese' },
+      { id: 'spicy', label: 'حار', price: 13, toppingEffect: 'spicy-chili' },
     ],
     visual: {
       kind: 'shakshouka',
@@ -303,9 +326,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'innerLeft',
     basePrice: 15,
     variants: [
-      { id: 'cream-cheese', label: 'جبن سائل', price: 15 },
-      { id: 'double-cheese', label: 'دبل جبن', price: 18 },
-      { id: 'spicy', label: 'حار', price: 16 },
+      { id: 'cream-cheese', label: 'جبن سائل', price: 15, toppingEffect: 'none' },
+      { id: 'double-cheese', label: 'دبل جبن', price: 18, toppingEffect: 'extra-cheese' },
+      { id: 'spicy', label: 'حار', price: 16, toppingEffect: 'spicy-chili' },
     ],
     visual: {
       kind: 'lahsa',
@@ -325,10 +348,10 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'innerLeft',
     basePrice: 11,
     variants: [
-      { id: 'meat', label: 'لحم', price: 12 },
-      { id: 'chicken', label: 'دجاج', price: 11 },
-      { id: 'tuna', label: 'تونة', price: 13 },
-      { id: 'veggie', label: 'خضار', price: 10 },
+      { id: 'meat', label: 'لحم', price: 12, toppingEffect: 'none' },
+      { id: 'chicken', label: 'دجاج', price: 11, toppingEffect: 'savory-filling' },
+      { id: 'tuna', label: 'تونة', price: 13, toppingEffect: 'tuna-egg' },
+      { id: 'veggie', label: 'خضار', price: 10, toppingEffect: 'olive-oil' },
     ],
     visual: {
       kind: 'mutabbaq-savory',
@@ -348,9 +371,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'innerLeft',
     basePrice: 12,
     variants: [
-      { id: 'banana-qishta', label: 'موز وقشطة', price: 12 },
-      { id: 'cheese-honey', label: 'جبن وعسل', price: 14 },
-      { id: 'deluxe', label: 'ديلوكس', price: 17 },
+      { id: 'banana-qishta', label: 'موز وقشطة', price: 12, toppingEffect: 'none' },
+      { id: 'cheese-honey', label: 'جبن وعسل', price: 14, toppingEffect: 'honey-qishta' },
+      { id: 'deluxe', label: 'ديلوكس', price: 17, toppingEffect: 'masoub-deluxe' },
     ],
     visual: {
       kind: 'mutabbaq-sweet',
@@ -374,9 +397,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerRight',
     basePrice: 5,
     variants: [
-      { id: 'cup', label: 'كوب', price: 5 },
-      { id: 'pot-medium', label: 'براد وسط', price: 14 },
-      { id: 'pot-large', label: 'براد كبير', price: 20 },
+      { id: 'cup', label: 'كوب', price: 5, toppingEffect: 'none' },
+      { id: 'pot-medium', label: 'براد وسط', price: 14, toppingEffect: 'pot-upgrade' },
+      { id: 'pot-large', label: 'براد كبير', price: 20, toppingEffect: 'pot-upgrade' },
     ],
     visual: {
       kind: 'tea-milk',
@@ -396,8 +419,8 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerRight',
     basePrice: 3,
     variants: [
-      { id: 'cup', label: 'كوب', price: 3 },
-      { id: 'pot', label: 'براد', price: 10 },
+      { id: 'cup', label: 'كوب', price: 3, toppingEffect: 'none' },
+      { id: 'pot', label: 'براد', price: 10, toppingEffect: 'pot-upgrade' },
     ],
     visual: {
       kind: 'tea-red',
@@ -417,8 +440,8 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerRight',
     basePrice: 6,
     variants: [
-      { id: 'cup', label: 'كوب', price: 6 },
-      { id: 'pot', label: 'براد', price: 16 },
+      { id: 'cup', label: 'كوب', price: 6, toppingEffect: 'none' },
+      { id: 'pot', label: 'براد', price: 16, toppingEffect: 'pot-upgrade' },
     ],
     visual: {
       kind: 'tea-milk',
@@ -438,9 +461,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerRight',
     basePrice: 8,
     variants: [
-      { id: 'cup', label: 'فنجان', price: 8 },
-      { id: 'dallah-s', label: 'دلة صغيرة', price: 18 },
-      { id: 'dallah-l', label: 'دلة كبيرة', price: 28 },
+      { id: 'cup', label: 'فنجان', price: 8, toppingEffect: 'none' },
+      { id: 'dallah-s', label: 'دلة صغيرة', price: 18, toppingEffect: 'pot-upgrade' },
+      { id: 'dallah-l', label: 'دلة كبيرة', price: 28, toppingEffect: 'pot-upgrade' },
     ],
     visual: {
       kind: 'coffee',
@@ -460,8 +483,8 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerRight',
     basePrice: 10,
     variants: [
-      { id: 'small', label: 'صغير', price: 10 },
-      { id: 'large', label: 'كبير', price: 14 },
+      { id: 'small', label: 'صغير', price: 10, toppingEffect: 'none' },
+      { id: 'large', label: 'كبير', price: 14, toppingEffect: 'extra-portion' },
     ],
     visual: {
       kind: 'juice',
@@ -485,9 +508,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerLeft',
     basePrice: 8,
     variants: [
-      { id: 'cheddar', label: 'جبن شيدر', price: 8 },
-      { id: 'ghee-sesame', label: 'سمن وسمسم', price: 6 },
-      { id: 'biscuit', label: 'بسكوت', price: 5 },
+      { id: 'cheddar', label: 'جبن شيدر', price: 8, toppingEffect: 'none' },
+      { id: 'ghee-sesame', label: 'سمن وسمسم', price: 6, toppingEffect: 'sesame-ghee' },
+      { id: 'biscuit', label: 'بسكوت', price: 5, toppingEffect: 'honey-qishta' },
     ],
     visual: {
       kind: 'cheese-bread',
@@ -507,9 +530,9 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerLeft',
     basePrice: 11,
     variants: [
-      { id: 'regular', label: 'عادي', price: 11 },
-      { id: 'tuna', label: 'بالتونة', price: 15 },
-      { id: 'egg', label: 'بالبيض', price: 14 },
+      { id: 'regular', label: 'عادي', price: 11, toppingEffect: 'none' },
+      { id: 'tuna', label: 'بالتونة', price: 15, toppingEffect: 'tuna-egg' },
+      { id: 'egg', label: 'بالبيض', price: 14, toppingEffect: 'melted-cheese' },
     ],
     visual: {
       kind: 'beans-stew',
@@ -529,8 +552,8 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerLeft',
     basePrice: 3,
     variants: [
-      { id: 'small', label: 'صغير', price: 3 },
-      { id: 'large', label: 'كبير', price: 5 },
+      { id: 'small', label: 'صغير', price: 3, toppingEffect: 'none' },
+      { id: 'large', label: 'كبير', price: 5, toppingEffect: 'spicy-chili' },
     ],
     visual: {
       kind: 'sauce-red',
@@ -550,8 +573,8 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerLeft',
     basePrice: 4,
     variants: [
-      { id: 'small', label: 'صغير', price: 4 },
-      { id: 'large', label: 'كبير', price: 6 },
+      { id: 'small', label: 'صغير', price: 4, toppingEffect: 'none' },
+      { id: 'large', label: 'كبير', price: 6, toppingEffect: 'olive-oil' },
     ],
     visual: {
       kind: 'sauce-tahini',
@@ -571,8 +594,8 @@ export const MENU_ITEMS: MenuItem[] = [
     slot: 'outerLeft',
     basePrice: 4,
     variants: [
-      { id: 'onion-rocca', label: 'بصل وجرجير', price: 4 },
-      { id: 'mixed-pickles', label: 'مخلل مشكل', price: 5 },
+      { id: 'onion-rocca', label: 'بصل وجرجير', price: 4, toppingEffect: 'none' },
+      { id: 'mixed-pickles', label: 'مخلل مشكل', price: 5, toppingEffect: 'extra-portion' },
     ],
     visual: {
       kind: 'greens-pickles',

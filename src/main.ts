@@ -628,24 +628,44 @@ function bootstrap(): void {
     backBtnText.textContent = state.isMobile ? 'رجوع' : 'السفرة كاملة';
     engine.setHoverPlate(null);
     engine.setFocusedPlate(itemId);
+
+    const initialVariant = item.variants?.find((v) => v.id === state.selectedVariantId);
+    engine.setPlateTopping(itemId, initialVariant?.toppingEffect ?? 'none');
   }
 
   function selectVariant(variantId: string): void {
-    if (state.selectedVariantId === variantId || !state.selectedItemId) return;
-    state.selectedVariantId = variantId;
-
+    if (!state.selectedItemId) return;
     const item = itemMap.get(state.selectedItemId);
-    if (!item?.variants) return;
+    if (!item?.variants || item.variants.length === 0) return;
+
+    // Clicking an already-active non-base add-on pill toggles cleanly back to base option
+    let nextVariantId = variantId;
+    if (state.selectedVariantId === variantId) {
+      if (variantId !== item.variants[0].id) {
+        nextVariantId = item.variants[0].id;
+      } else {
+        // Gentle spin nudge if tapping active base option
+        engine.spinPlate(state.selectedItemId, Math.PI * 0.78);
+        return;
+      }
+    }
+
+    state.selectedVariantId = nextVariantId;
+    const chosenVariant =
+      item.variants.find((v) => v.id === nextVariantId) ?? item.variants[0];
 
     const pills = detailVariants.querySelectorAll<HTMLButtonElement>('.variant-pill');
     item.variants.forEach((v, idx) => {
-      const isActive = v.id === variantId;
+      const isActive = v.id === nextVariantId;
       if (pills[idx]) {
         pills[idx].classList.toggle('is-active', isActive);
         pills[idx].setAttribute('aria-checked', isActive ? 'true' : 'false');
       }
     });
 
+    // Smooth ~155deg rotational kick + live visual add-on / topping transition
+    engine.spinPlate(state.selectedItemId, Math.PI * 0.86);
+    engine.setPlateTopping(state.selectedItemId, chosenVariant.toppingEffect ?? 'none');
     updateDetailPrice(true);
   }
 
@@ -662,11 +682,14 @@ function bootstrap(): void {
 
   function closeDishDetail(): void {
     if (!state.selectedItemId) return;
+    const prevId = state.selectedItemId;
     state.selectedItemId = null;
     state.selectedVariantId = null;
     document.body.classList.remove('detail-open');
     detailOverlay.setAttribute('aria-hidden', 'true');
+    detailScrim.classList.remove('is-plate-hover');
     backBtn.hidden = true;
+    engine.setPlateTopping(prevId, 'none');
     engine.setFocusedPlate(null);
   }
 
@@ -952,7 +975,24 @@ function bootstrap(): void {
   });
 
   backBtn.addEventListener('click', closeDishDetail);
-  detailScrim.addEventListener('click', closeDishDetail);
+  detailScrim.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || !state.selectedItemId) return;
+    const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
+    const ny = -((e.clientY / Math.max(1, window.innerHeight)) * 2 - 1);
+    engine.setPointerParallax(nx, ny);
+    detailScrim.classList.toggle(
+      'is-plate-hover',
+      engine.isPointOnFocusedPlate(e.clientX, e.clientY)
+    );
+  });
+  detailScrim.addEventListener('click', (e) => {
+    if (state.selectedItemId && engine.isPointOnFocusedPlate(e.clientX, e.clientY)) {
+      // Direct tap/click on zoomed plate triggers a smooth +360deg spring spin
+      engine.spinPlate(state.selectedItemId, Math.PI * 2);
+      return;
+    }
+    closeDishDetail();
+  });
   detailAddBtn.addEventListener('click', handleAddToCart);
 
   cartPillBtn.addEventListener('click', openCartDrawer);

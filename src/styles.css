@@ -460,6 +460,11 @@ body.detail-open .dish-detail-overlay {
   -webkit-backdrop-filter: blur(6px);
   mask-image: linear-gradient(to left, #000 0%, #000 44%, transparent 78%);
   -webkit-mask-image: linear-gradient(to left, #000 0%, #000 44%, transparent 78%);
+  cursor: default;
+}
+
+.detail-scrim.is-plate-hover {
+  cursor: pointer;
 }
 
 .detail-content {
